@@ -6,7 +6,7 @@ the original media files on disk.
 """
 
 from pathlib import Path
-from typing import Tuple, Union
+from typing import Optional, Tuple, Union
 
 import cv2
 import numpy as np

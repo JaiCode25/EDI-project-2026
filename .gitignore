@@ -2,13 +2,55 @@
 backend/venv/
 venv/
 .venv/
+env/
+ENV/
+env.bak/
+venv.bak/
 .env
 *.env
 
 # Python Bytecode & Cache
 **/__pycache__/
+*.py[cod]
+*$py.class
 *.pyc
+*.pyo
+*.pyd
 .pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+.tox/
+
+# Node & Frontend Dependencies and Builds
+node_modules/
+dist/
+build/
+
+# Logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# IDEs & Code Editors
+.idea/
+.vscode/*
+!.vscode/settings.json
+!.vscode/tasks.json
+!.vscode/launch.json
+!.vscode/extensions.json
+*.code-workspace
+
+# Operating System Files
+.DS_Store
+.DS_Store?
+._*
+Thumbs.db
+ehthumbs.db
 
 # Storage Directories
 backend/storage/uploads/*

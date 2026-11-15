@@ -83,7 +83,31 @@ def clean_product_name(product: str) -> str:
     cleaned = re.sub(r"[\]\"\'\(\)\{\}\-\s]+$", "", cleaned)
     # Fix OCR typos like Rocsii -> Rocsil
     cleaned = re.sub(r"\bRocsii\b", "Rocsil", cleaned, flags=re.IGNORECASE)
+    # Contextually fix O/0 confusion in model suffixes (e.g. T2OOx -> T200x)
+    # Replaces 'O'/'o' with '0' only when immediately preceded by a digit
+    cleaned = re.sub(r"(?<=\d)[Oo]+(?=[A-Za-z0-9]|$)", lambda m: "0" * len(m.group(0)), cleaned)
     return re.sub(r"\s+", " ", cleaned).strip()
+
+
+def normalize_blinkit_order_id(candidate: str) -> Optional[str]:
+    """Normalize a candidate string to canonical Blinkit Order ID format (e.g. BLK20260502123456).
+
+    Applies contextual OCR-confusion correction:
+    - Normalizes leading BLK (or misread 8LK) prefix
+    - Replaces O->0 and I->1 in numeric timestamp/sequence tail
+    - Ensures minimum length to avoid matching generic short codes
+    """
+    if not candidate:
+        return None
+    cleaned = re.sub(r"[\s\-_/:\.#]", "", candidate)
+    m = re.match(r"^(?:BLK|8LK)([A-Za-z0-9]{10,20})$", cleaned, re.IGNORECASE)
+    if not m:
+        return None
+    tail = m.group(1)
+    fixed_tail = fix_ocr_digits(tail)
+    if fixed_tail.isdigit():
+        return f"BLK{fixed_tail}"
+    return None
 
 
 def normalize_flipkart_order_id(
@@ -155,6 +179,10 @@ KNOWN_ORDER_PATTERNS = [
     # Blinkit Order format
     (re.compile(r"\b(DEMO-BLK-[A-Za-z0-9\-]+)\b", re.IGNORECASE), 0.95),
     (re.compile(r"\b(BLK-[0-9]{6,12})\b", re.IGNORECASE), 0.90),
+    (re.compile(r"\b(BLK[0-9]{10,18})\b", re.IGNORECASE), 0.95),
+    # Generic alphanumeric order IDs (e.g. BORD-241201-7890, BL-12345678)
+    (re.compile(r"\b([A-Z]{2,6}-\d{4,10}-\d{3,10})\b"), 0.80),
+    (re.compile(r"\b([A-Z]{2,6}-\d{6,12})\b"), 0.75),
 ]
 
 # Platform keywords
@@ -187,6 +215,27 @@ ADDRESS_CONTEXT_KEYWORDS = re.compile(
     r"(?:shipping/customer\s*address|customer\s*address|shipping\s*address|deliver\s*to|ship\s*to|recipient\s*address|address\s*:|pune|mumbai|delhi|maharashtra|in-mh|karnataka|bangalore|bengaluru|road|street|nagar|hostel|blocks|colony|apartment|sector|ward)",
     re.IGNORECASE,
 )
+
+# Serial No. field keyword — must NOT be treated as AWB/tracking
+SERIAL_NO_LABEL_RE = re.compile(
+    r"^(?:serial\s*(?:no|num|number)|sr\.?\s*no|s/n)\s*[:\-]?\s*$",
+    re.IGNORECASE,
+)
+SERIAL_NO_INLINE_RE = re.compile(
+    r"(?:serial\s*(?:no|num|number)|sr\.?\s*no|s/n)\s*[:\-]?\s*([A-Za-z0-9\-_/]{4,40})",
+    re.IGNORECASE,
+)
+
+# Known label-only field-name tokens (standalone, no value on same line)
+# Maps regex → internal field key. Order matters: more specific first.
+_KV_FIELD_LABELS: List[Tuple[re.Pattern, str]] = [
+    (re.compile(r"^(?:order\s*(?:id|no|number|#)?)\s*[:\-]?\s*$", re.IGNORECASE), "order_id"),
+    (re.compile(r"^(?:tracking\s*(?:id|no)?|awb\s*(?:no)?|shipment\s*(?:id)?)\s*[:\-]?\s*$", re.IGNORECASE), "tracking_id"),
+    (re.compile(r"^(?:product(?:\s*name)?|item(?:\s*name)?|description)\s*[:\-]?\s*$", re.IGNORECASE), "product_description"),
+    (re.compile(r"^(?:colour|color|model|variant)\s*[:\-]?\s*$", re.IGNORECASE), "colour_model"),
+    (re.compile(r"^(?:qty|quantity)\s*[:\-]?\s*$", re.IGNORECASE), "quantity"),
+    (re.compile(r"^(?:platform|sold\s*(?:by|via)|courier|logistics)\s*[:\-]?\s*$", re.IGNORECASE), "platform_or_courier"),
+]
 
 
 # Candidate Field Container
@@ -466,6 +515,326 @@ def _extract_table_fields(
 
 
 # ---------------------------------------------------------------------------
+# Spatial Key-Value Proximity Parser
+# ---------------------------------------------------------------------------
+
+# Patterns that identify a standalone field-name token (no value on the same OCR line).
+# Each entry: (compiled regex, destination field key)
+_STANDALONE_FIELD_PATTERNS: List[Tuple[re.Pattern, str]] = [
+    (re.compile(r"^(?:order\s*(?:id|no|number|#)?)\s*[:\-]?\s*$", re.IGNORECASE), "order_id"),
+    (re.compile(r"^(?:tracking\s*(?:id|no)?|awb\s*(?:no)?|shipment\s*(?:id)?)\s*[:\-]?\s*$", re.IGNORECASE), "tracking_id"),
+    (re.compile(r"^(?:product(?:\s*name)?|item(?:\s*name)?|description)\s*[:\-]?\s*$", re.IGNORECASE), "product_description"),
+    (re.compile(r"^(?:colour|color|model|variant)\s*[:\-]?\s*$", re.IGNORECASE), "colour_model"),
+    (re.compile(r"^(?:qty|quantity)\s*[:\-]?\s*$", re.IGNORECASE), "quantity"),
+    (re.compile(r"^(?:platform)\s*[:\-]?\s*$", re.IGNORECASE), "platform"),
+    (re.compile(r"^(?:courier|logistics|shipped\s*via|carrier)\s*[:\-]?\s*$", re.IGNORECASE), "courier_name"),
+]
+
+# Inline patterns: field name AND value on the same line (colon/dash separator).
+_INLINE_FIELD_PATTERNS: List[Tuple[re.Pattern, str]] = [
+    (
+        re.compile(
+            r"(?:product(?:\s*name)?|item(?:\s*name)?)\s*[:\-]\s*([A-Za-z0-9][A-Za-z0-9 ,.\-]{3,80})",
+            re.IGNORECASE,
+        ),
+        "product_description",
+    ),
+    (
+        re.compile(
+            r"(?:colour|color)\s*[:\-]\s*([A-Za-z][A-Za-z0-9 \-]{1,30})",
+            re.IGNORECASE,
+        ),
+        "colour_model",
+    ),
+    (
+        re.compile(
+            r"(?:model|variant)\s*[:\-]\s*([A-Za-z0-9][A-Za-z0-9 \-\.]{1,40})",
+            re.IGNORECASE,
+        ),
+        "colour_model",
+    ),
+    (
+        re.compile(
+            r"(?:qty|quantity)\s*[:\-]\s*(\d{1,3}[Nn]?)",
+            re.IGNORECASE,
+        ),
+        "quantity",
+    ),
+    (
+        re.compile(
+            r"(?:platform|sold\s*(?:by|via))\s*[:\-]\s*([A-Za-z][A-Za-z0-9 ]{2,20})",
+            re.IGNORECASE,
+        ),
+        "platform",
+    ),
+    (
+        re.compile(
+            r"(?:courier|logistics|carrier|shipped\s*via)\s*[:\-]\s*([A-Za-z][A-Za-z0-9 ]{2,30})",
+            re.IGNORECASE,
+        ),
+        "courier_name",
+    ),
+]
+
+# Serial No. identification — used to EXCLUDE a token from tracking/order ID parsing
+SERIAL_NO_LABEL_RE = re.compile(
+    r"^(?:serial\s*(?:no|num|number|#)?|sr\.?\s*no|s/n)\s*[:\-]?\s*$",
+    re.IGNORECASE,
+)
+SERIAL_NO_INLINE_RE = re.compile(
+    r"(?:serial\s*(?:no|num|number|#)?|sr\.?\s*no|s/n)\s*[:\-]?\s*([A-Za-z0-9\-_/]{4,40})",
+    re.IGNORECASE,
+)
+
+
+def _normalize_quantity_value(raw: str) -> Optional[str]:
+    """Normalise a quantity string (e.g. '1N', '2Nos', '03') to a plain integer string.
+
+    Returns the integer string, or None if it cannot be parsed.
+    Preserves values like '1N' by stripping the unit suffix.
+    """
+    raw = raw.strip()
+    # Strip trailing letter suffixes that indicate 'number of units' (N, Nos, No, Pcs, Pc)
+    stripped = re.sub(r"[NnPp][a-zA-Z]*$", "", raw).strip()
+    if not stripped:
+        return None
+    # Apply OCR digit correction on purely digit-like strings
+    digits = re.sub(r"\D", "", fix_ocr_digits(stripped))
+    if not digits:
+        return None
+    try:
+        val = int(digits)
+        if 1 <= val <= 999:
+            return str(val)
+    except ValueError:
+        pass
+    return None
+
+
+def _extract_kv_proximity_candidates(
+    detections: List[Dict[str, Any]],
+    frame_name: Optional[str] = None,
+    timestamp: Optional[float] = None,
+    sharpness: float = 0.0,
+) -> Dict[str, List[_FieldCandidate]]:
+    """Parse key-value pairs where EasyOCR emits the label and value as separate tokens.
+
+    Uses two strategies:
+    1. Inline pattern matching on single tokens (e.g. "Product: Earbuds X2").
+    2. Standalone label detection: when a token matches a field-name pattern,
+       treat the spatially adjacent next token (within a vertical tolerance) as
+       its value.
+
+    Serial No. tokens are explicitly excluded from being mistaken for AWB/order IDs.
+    """
+    candidates: Dict[str, List[_FieldCandidate]] = defaultdict(list)
+    num_items = len(detections)
+
+    # Set of indices whose values have been consumed as the value of a prior key token
+    consumed_as_value: set = set()
+
+    def _make_cand(val: str, norm: str, conf: float, support: str, field: str) -> _FieldCandidate:
+        return _FieldCandidate(val, norm, conf, support, frame_name, None, timestamp, sharpness)
+
+    def _get_y_center(det: Dict[str, Any]) -> Optional[float]:
+        rect = _get_bbox_rect(det)
+        if rect:
+            return (rect[1] + rect[3]) / 2.0
+        return None
+
+    # 1. Inline patterns on each token
+    for i, det in enumerate(detections):
+        raw = det.get("text", "").strip()
+        if not raw:
+            continue
+        conf = float(det.get("confidence", 0.5))
+        clean = normalize_text(raw)
+
+        # Skip serial no. inline — record it but don't store as tracking/order
+        sn_inline = SERIAL_NO_INLINE_RE.search(clean)
+        if sn_inline:
+            # We deliberately do nothing: serial numbers are not shipping identifiers
+            consumed_as_value.add(i)
+            continue
+
+        for pattern, field in _INLINE_FIELD_PATTERNS:
+            m = pattern.search(clean)
+            if not m:
+                continue
+            val = m.group(1).strip()
+            if not val or len(val) < 2:
+                continue
+
+            if field == "quantity":
+                norm_qty = _normalize_quantity_value(val)
+                if norm_qty:
+                    candidates[field].append(_make_cand(norm_qty, norm_qty, min(1.0, conf * 0.90), raw, field))
+            elif field == "platform":
+                for plat_enum, plat_pat in PLATFORM_KEYWORDS:
+                    if plat_pat.search(val):
+                        candidates[field].append(
+                            _make_cand(plat_enum.value.capitalize(), plat_enum.value, min(1.0, conf * 0.90), raw, field)
+                        )
+                        break
+            elif field == "courier_name":
+                for cname, cpat in COURIER_KEYWORDS:
+                    if cpat.search(val):
+                        candidates[field].append(
+                            _make_cand(cname, cname.lower(), min(1.0, conf * 0.88), raw, field)
+                        )
+                        break
+                else:
+                    # Unknown courier — record verbatim
+                    candidates[field].append(
+                        _make_cand(val, normalize_comparison_string(val), min(1.0, conf * 0.75), raw, field)
+                    )
+            else:
+                norm_val = normalize_comparison_string(val)
+                candidates[field].append(_make_cand(val, norm_val, min(1.0, conf * 0.88), raw, field))
+
+    # 2. Standalone label tokens → look at next spatially close token
+    for i, det in enumerate(detections):
+        if i in consumed_as_value:
+            continue
+        raw = det.get("text", "").strip()
+        if not raw:
+            continue
+        conf = float(det.get("confidence", 0.5))
+        clean = normalize_text(raw)
+
+        # Check if this token is a serial-no label → consume next as serial and skip
+        if SERIAL_NO_LABEL_RE.match(clean):
+            if i + 1 < num_items:
+                consumed_as_value.add(i + 1)
+            continue
+
+        matched_field: Optional[str] = None
+        for pat, field in _STANDALONE_FIELD_PATTERNS:
+            if pat.match(clean):
+                matched_field = field
+                break
+
+        if not matched_field:
+            continue
+
+        # Look at the next 1–3 tokens for the value (spatial proximity, skipping stray punctuation)
+        for j in range(i + 1, min(i + 4, num_items)):
+            if j in consumed_as_value:
+                continue
+            next_det = detections[j]
+            next_raw = next_det.get("text", "").strip()
+            next_conf = float(next_det.get("confidence", 0.5))
+            next_clean = normalize_text(next_raw)
+
+            if not next_raw or len(next_raw) < 1:
+                continue
+
+            # Skip stray punctuation tokens (like "'", ":", "-", "|") that OCR frequently separates
+            if re.match(r"^['\":\-_|/\\]+$", next_clean):
+                consumed_as_value.add(j)
+                continue
+
+            # Skip if the next token is itself another field-name label
+            is_field_label = any(p.match(next_clean) for p, _ in _STANDALONE_FIELD_PATTERNS)
+            if is_field_label:
+                break
+
+            # Spatial proximity check: next token should be close vertically (same visual row or just below)
+            y_key = _get_y_center(det)
+            y_val = _get_y_center(next_det)
+            if y_key is not None and y_val is not None:
+                key_rect = _get_bbox_rect(det)
+                key_height = max(1, key_rect[3] - key_rect[1]) if key_rect else 20
+                # Accept if within 2× key-token height vertically
+                if abs(y_val - y_key) > 2.5 * key_height:
+                    break  # Too far away vertically
+
+            consumed_as_value.add(j)
+            merged_conf = min(1.0, (conf + next_conf) / 2.0 * 0.90)
+
+            if matched_field == "quantity":
+                norm_qty = _normalize_quantity_value(next_clean)
+                if norm_qty:
+                    candidates["quantity"].append(
+                        _make_cand(norm_qty, norm_qty, merged_conf, f"{raw} -> {next_raw}", "quantity")
+                    )
+            elif matched_field == "platform":
+                for plat_enum, plat_pat in PLATFORM_KEYWORDS:
+                    if plat_pat.search(next_clean):
+                        candidates["platform"].append(
+                            _make_cand(
+                                plat_enum.value.capitalize(), plat_enum.value,
+                                merged_conf, f"{raw} -> {next_raw}", "platform"
+                            )
+                        )
+                        break
+                else:
+                    # Record verbatim if not a recognised platform keyword
+                    candidates["platform"].append(
+                        _make_cand(next_clean, normalize_comparison_string(next_clean), merged_conf, f"{raw} -> {next_raw}", "platform")
+                    )
+            elif matched_field == "courier_name":
+                for cname, cpat in COURIER_KEYWORDS:
+                    if cpat.search(next_clean):
+                        candidates["courier_name"].append(
+                            _make_cand(cname, cname.lower(), merged_conf, f"{raw} -> {next_raw}", "courier_name")
+                        )
+                        break
+            elif matched_field == "order_id":
+                # Check Blinkit canonical pattern first
+                blk_norm = normalize_blinkit_order_id(next_clean)
+                if blk_norm:
+                    candidates["order_id"].append(
+                        _make_cand(blk_norm, blk_norm, min(1.0, merged_conf * 0.98), f"{raw} -> {next_raw}", "order_id")
+                    )
+                else:
+                    # Re-use existing Flipkart order pattern logic
+                    fk_norm = normalize_flipkart_order_id(next_clean, False, True)
+                    if fk_norm:
+                        candidates["order_id"].append(
+                            _make_cand(fk_norm, fk_norm, merged_conf, f"{raw} -> {next_raw}", "order_id")
+                        )
+                    else:
+                        for pat2, strength2 in KNOWN_ORDER_PATTERNS:
+                            m2 = pat2.search(next_clean)
+                            if m2:
+                                val2 = m2.group(1).strip()
+                                norm2 = normalize_tracking_id(val2)
+                                if len(norm2) >= 5:
+                                    candidates["order_id"].append(
+                                        _make_cand(val2, norm2, min(1.0, merged_conf * strength2), f"{raw} -> {next_raw}", "order_id")
+                                    )
+                                break
+                        else:
+                            # Generic: accept any alphanumeric token of reasonable length
+                            norm2 = normalize_tracking_id(next_clean)
+                            if 5 <= len(norm2) <= 35:
+                                candidates["order_id"].append(
+                                    _make_cand(next_clean, norm2, merged_conf * 0.70, f"{raw} -> {next_raw}", "order_id")
+                                )
+            elif matched_field == "tracking_id":
+                norm_trk = normalize_tracking_id(next_clean)
+                if len(norm_trk) >= 6:
+                    candidates["tracking_id"].append(
+                        _make_cand(next_clean, norm_trk, merged_conf, f"{raw} -> {next_raw}", "tracking_id")
+                    )
+            elif matched_field == "product_description":
+                cleaned_desc = clean_product_name(next_clean)
+                if len(cleaned_desc) >= 3:
+                    candidates["product_description"].append(
+                        _make_cand(cleaned_desc, normalize_comparison_string(cleaned_desc), merged_conf, f"{raw} -> {next_raw}", "product_description")
+                    )
+            elif matched_field == "colour_model":
+                if len(next_clean) >= 2:
+                    candidates["colour_model"].append(
+                        _make_cand(next_clean, normalize_comparison_string(next_clean), merged_conf, f"{raw} -> {next_raw}", "colour_model")
+                    )
+            break  # Only consume one value token per key
+
+    return candidates
+
+
+# ---------------------------------------------------------------------------
 # Single-Frame Extraction Logic
 # ---------------------------------------------------------------------------
 
@@ -489,6 +858,16 @@ def _extract_frame_candidates(
     )
     for field, cand in table_fields.items():
         candidates[field].append(cand)
+
+    # Second, run proximity-based key-value parser (handles split label/value tokens)
+    kv_fields = _extract_kv_proximity_candidates(
+        detections=detections,
+        frame_name=frame_name,
+        timestamp=timestamp,
+        sharpness=sharpness,
+    )
+    for field, cand_list in kv_fields.items():
+        candidates[field].extend(cand_list)
 
     frame_has_flipkart = any(re.search(r"\b(?:flipkart|flpkart|fkrt|ekart)\b", d.get("text", ""), re.I) for d in detections)
     address_context_active = False
@@ -796,7 +1175,12 @@ def _extract_frame_candidates(
                     )
             elif any(
                 prod_token in clean_line.lower()
-                for prod_token in ["watch", "analog", "headphones", "coffee", "mobile", "laptop", "t-shirt", "shoes"]
+                for prod_token in [
+                    "watch", "analog", "headphones", "headphone", "earphone", "earphones",
+                    "earbuds", "earbud", "tws", "bluetooth", "wireless", "coffee", "mobile",
+                    "laptop", "t-shirt", "shoes", "speaker", "charger", "cable", "adapter",
+                    "keyboard", "mouse", "webcam", "monitor", "tablet", "smartwatch",
+                ]
             ):
                 candidates["product_description"].append(
                     _FieldCandidate(
@@ -811,23 +1195,31 @@ def _extract_frame_candidates(
                     )
                 )
 
-        # 10. Fallback Quantity (if not already captured by table parser)
+        # 10. Fallback Quantity (if not already captured by table parser or kv parser)
         if "quantity" not in table_fields:
-            qty_match = re.search(r"(?:qty|quantity|units?|count)\s*[:\-\s]?\s*([0-9]{1,3})\b", clean_line, re.IGNORECASE)
+            qty_match = re.search(
+                r"(?:qty|quantity|units?|count)\s*[:\-\s]?\s*(\d{1,3}[Nn]?(?:os?|pcs?)?)\b",
+                clean_line,
+                re.IGNORECASE,
+            )
             if qty_match:
-                qty_val = fix_ocr_digits(qty_match.group(1))
-                candidates["quantity"].append(
-                    _FieldCandidate(
-                        qty_val, qty_val, min(1.0, ocr_conf * 0.85), raw_text, frame_name, bbox, timestamp, sharpness
-                    )
-                )
-            elif re.match(r"^qty\s*$", clean_line, re.I) and i + 1 < num_items:
-                next_num = detections[i + 1].get("text", "").strip()
-                if next_num.isdigit() and int(next_num) < 1000:
+                raw_qty = qty_match.group(1)
+                norm_qty = _normalize_quantity_value(raw_qty)
+                if norm_qty:
                     candidates["quantity"].append(
                         _FieldCandidate(
-                            next_num,
-                            next_num,
+                            norm_qty, norm_qty, min(1.0, ocr_conf * 0.85),
+                            raw_text, frame_name, bbox, timestamp, sharpness,
+                        )
+                    )
+            elif re.match(r"^qty\s*$", clean_line, re.I) and i + 1 < num_items:
+                next_num = detections[i + 1].get("text", "").strip()
+                norm_qty = _normalize_quantity_value(next_num)
+                if norm_qty:
+                    candidates["quantity"].append(
+                        _FieldCandidate(
+                            norm_qty,
+                            norm_qty,
                             min(1.0, ocr_conf * 0.80),
                             f"{raw_text} -> {next_num}",
                             frame_name,

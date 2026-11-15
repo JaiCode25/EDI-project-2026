@@ -34,6 +34,18 @@ class VerificationSessionRead(BaseModel):
     created_at: datetime
 
 
+class DecodedQRFields(BaseModel):
+    """Claims read from a QR payload, never shipping-label OCR observations."""
+
+    order_id: Optional[str] = None
+    platform: Optional[str] = None
+    courier: Optional[str] = None
+    product: Optional[str] = None
+    model: Optional[str] = None
+    colour: Optional[str] = None
+    quantity: Optional[int] = None
+
+
 class OrderVerificationResult(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -41,6 +53,8 @@ class OrderVerificationResult(BaseModel):
     matched_order: Optional[OrderSummary] = None
     mismatch_reasons: List[str] = Field(default_factory=list)
     decoded_value: Optional[str] = None
+    decoded_fields: Optional[DecodedQRFields] = None
+    verification_note: str = "Verification checks consistency with stored order records; it does not authenticate the QR code or prove delivery authenticity."
     barcode_type: Optional[str] = None
     evidence_filename: Optional[str] = None
     video_timestamp_seconds: Optional[float] = None

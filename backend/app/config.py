@@ -74,6 +74,20 @@ class Settings(BaseSettings):
     # frames created by the current quantity/condition request.
     retain_unselected_evidence_frames: bool = True
 
+    # Video Evidence Extraction & Intelligent Product Detection settings
+    enable_video_evidence: bool = True
+    enable_grounding_dino: bool = False
+    enable_yolo_detection: bool = False
+    video_max_duration_seconds: float = 300.0
+    video_max_upload_mb: int = 200
+    video_frame_strategy: str = "adaptive"
+    video_max_selected_frames: int = 30
+    video_min_scene_length_seconds: float = 0.5
+    video_short_event_threshold_seconds: float = 0.5
+    video_native_fps_max_duration: float = 8.0
+    video_adaptive_sample_fps: float = 5.0
+    video_blur_laplacian_threshold: float = 25.0
+
     # Customer Product Intake & URL metadata settings
     enable_url_metadata_extraction: bool = False
     url_metadata_allowed_domains: List[str] = [

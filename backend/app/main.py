@@ -12,6 +12,8 @@ from app.api.quantity_verification import router as quantity_router
 from app.api.condition_analysis import router as condition_router
 from app.api.customer_submissions import router as customer_submissions_router
 from app.api.complaints import router as complaints_router
+from app.api.video_evidence import router as video_evidence_router
+from app.api.media import router as media_router
 from app.config import settings
 from app.database.connection import init_db
 from app.database.seed import seed_demonstration_orders
@@ -49,6 +51,8 @@ app.include_router(quantity_router)
 app.include_router(condition_router)
 app.include_router(customer_submissions_router)
 app.include_router(complaints_router)
+app.include_router(video_evidence_router)
+app.include_router(media_router)
 
 
 @app.get("/")

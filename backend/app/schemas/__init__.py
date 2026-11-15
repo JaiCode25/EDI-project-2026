@@ -44,6 +44,15 @@ from app.schemas.verification import (
     OrderVerificationResult,
     VerificationSessionRead,
 )
+from app.schemas.video_evidence import (
+    DetectionBox,
+    EvidenceCategory,
+    VerificationComponents,
+    VideoEvidenceAnalysisResponse,
+    VideoEvidenceItem,
+    VideoSceneItem,
+    VideoVerificationResultStatus,
+)
 
 __all__ = [
     "Platform",
@@ -80,4 +89,11 @@ __all__ = [
     "ProductMatchingResult",
     "VerificationReportSummary",
     "VerificationReportRead",
+    "EvidenceCategory",
+    "VideoVerificationResultStatus",
+    "DetectionBox",
+    "VideoSceneItem",
+    "VideoEvidenceItem",
+    "VerificationComponents",
+    "VideoEvidenceAnalysisResponse",
 ]

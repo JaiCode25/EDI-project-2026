@@ -1,0 +1,124 @@
+import { apiClient, API_BASE_URL } from './client';
+
+export const verificationApi = {
+  // Convert backend media paths (e.g. "frames/uuid/frame_0001.jpg") to safe streaming URLs
+  getMediaUrl(relativePath) {
+    if (!relativePath) return '';
+    if (relativePath.startsWith('http://') || relativePath.startsWith('https://')) {
+      return relativePath;
+    }
+    const clean = relativePath.replace(/^\/+/, '');
+    return `${API_BASE_URL}/api/media/${clean}`;
+  },
+
+  // Health check
+  async checkHealth() {
+    const res = await apiClient.get('/health');
+    return res.data;
+  },
+
+  // Orders
+  async getOrders() {
+    const res = await apiClient.get('/api/orders');
+    return res.data?.orders || [];
+  },
+
+  async getOrder(orderId) {
+    const res = await apiClient.get(`/api/orders/${encodeURIComponent(orderId)}`);
+    return res.data;
+  },
+
+  async getOrderReferences(orderId) {
+    const res = await apiClient.get(`/api/orders/${encodeURIComponent(orderId)}/references`);
+    return res.data?.references || [];
+  },
+
+  async uploadOrderReference(orderId, file) {
+    const formData = new FormData();
+    formData.append('files', file);
+    const res = await apiClient.post(
+      `/api/orders/${encodeURIComponent(orderId)}/references`,
+      formData,
+      { headers: { 'Content-Type': 'multipart/form-data' } }
+    );
+    return res.data;
+  },
+
+  // Shipping label & barcode quick analysis
+  async analyzeLabelMedia(file, extra = {}) {
+    const formData = new FormData();
+    formData.append('file', file);
+    if (extra.expected_platform) formData.append('expected_platform', extra.expected_platform);
+    if (extra.expected_order_id) formData.append('expected_order_id', extra.expected_order_id);
+    if (extra.expected_customer_name) formData.append('expected_customer_name', extra.expected_customer_name);
+    if (extra.expected_product_name) formData.append('expected_product_name', extra.expected_product_name);
+
+    const res = await apiClient.post('/api/analyze', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    });
+    return res.data;
+  },
+
+  // Intelligent Video Evidence Analysis
+  async analyzeVideoEvidence(formData, onProgress) {
+    const res = await apiClient.post('/api/video-evidence/analyze', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+      onUploadProgress: (progressEvent) => {
+        if (onProgress && progressEvent.total) {
+          const percentCompleted = Math.round((progressEvent.loaded * 100) / progressEvent.total);
+          onProgress(percentCompleted);
+        }
+      },
+    });
+    return res.data;
+  },
+
+  async getVideoEvidence(videoId) {
+    const res = await apiClient.get(`/api/video-evidence/${encodeURIComponent(videoId)}`);
+    return res.data;
+  },
+
+  async listVideoEvidence() {
+    try {
+      const res = await apiClient.get('/api/video-evidence');
+      return res.data || [];
+    } catch {
+      return [];
+    }
+  },
+
+  // Verification Reports
+  async getReports() {
+    try {
+      const res = await apiClient.get('/api/reports');
+      return res.data || [];
+    } catch {
+      return [];
+    }
+  },
+
+  async getReport(reportId) {
+    const res = await apiClient.get(`/api/reports/${encodeURIComponent(reportId)}`);
+    return res.data;
+  },
+
+  getReportHtmlUrl(reportId) {
+    return `${API_BASE_URL}/api/reports/${encodeURIComponent(reportId)}/html`;
+  },
+
+  async generateReport(sessionId) {
+    const res = await apiClient.post(`/api/reports/generate/${encodeURIComponent(sessionId)}`);
+    return res.data;
+  },
+
+  // Complaint Assistant
+  async checkComplaintEligibility(sessionId) {
+    const res = await apiClient.get(`/api/complaints/eligibility/${encodeURIComponent(sessionId)}`);
+    return res.data;
+  },
+
+  async createComplaintDraft(payload) {
+    const res = await apiClient.post('/api/complaints/drafts', payload);
+    return res.data;
+  },
+};

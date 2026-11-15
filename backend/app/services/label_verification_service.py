@@ -364,6 +364,8 @@ def cross_check_barcode_and_label(
     if (
         barcode_result
         and barcode_result.decoded_value
+        and barcode_result.decoded_fields is None
+        and (not matched_order or barcode_result.decoded_value.strip() != matched_order.order_id)
         and parsed_label.tracking_id
         and parsed_label.tracking_id.value
     ):
