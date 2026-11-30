@@ -268,11 +268,24 @@ def analyze_video_evidence(
         if expected_colour:
             custom_product_prompts.append(f"{expected_colour} {expected_product_name}")
 
-    best_label_match = False
     barcode_found_val: Optional[str] = None
     best_product_sim = 0.0
     max_detected_quantity = 0
     damage_scores: List[float] = []
+    # Accumulate unique codes across all candidate frames
+    all_detected_codes: List[Dict[str, Any]] = []
+
+    # Frame-Aware Shipping Label Tracking:
+    # To prevent associating a product-packaging QR with a shipping label from another frame,
+    # we determine shipping-label credibility on a per-frame basis:
+    # A frame is a credible shipping label frame if category_scores['SHIPPING_LABEL'] >= 0.55
+    # AND non-empty OCR text is extracted from that same frame.
+    _LABEL_SCORE_THRESHOLD = 0.55
+
+    confirmed_label_match = False
+    confirmed_label_mismatch = False
+    has_credible_shipping_label = False
+    confirmed_label_code_texts: List[str] = []
 
     for i, cand in enumerate(selected_candidates):
         frame_id = f"frame-{i + 1:03d}"
@@ -288,22 +301,49 @@ def analyze_video_evidence(
         # B. Barcode / QR Detection
         detected_barcode_str = None
         codes = detect_codes(frame_path)
+
         if codes:
-            detected_barcode_str = codes[0]["text"]
-            barcode_found_val = detected_barcode_str
-            # Boost shipping label score when barcode is present
-            cat_scores["SHIPPING_LABEL"] = max(cat_scores.get("SHIPPING_LABEL", 0.0), 0.92)
-            if expected_barcode and expected_barcode in detected_barcode_str:
-                best_label_match = True
+            # Deduplicate across frames by (type, text) key for overall reporting
+            for code in codes:
+                key = (code["type"], code["text"])
+                if not any(c["type"] == key[0] and c["text"] == key[1] for c in all_detected_codes):
+                    all_detected_codes.append(code)
+
+            # Per-frame reported text (for evidence item barcode_detected field)
+            detected_barcode_str = "\n".join(c["text"] for c in codes)
+            # Combined view across all frames (for overall reporting/diagnostics)
+            barcode_found_val = "\n".join(c["text"] for c in all_detected_codes)
 
         # C. OCR Text Extraction (if high SHIPPING_LABEL score or barcode present)
+        # Note: threshold matches _LABEL_SCORE_THRESHOLD (0.55) so OCR is attempted on any
+        # potential shipping label candidate frame.
         ocr_texts: List[str] = []
-        if cat_scores.get("SHIPPING_LABEL", 0.0) >= 0.60 or detected_barcode_str:
+        if cat_scores.get("SHIPPING_LABEL", 0.0) >= _LABEL_SCORE_THRESHOLD or detected_barcode_str:
             try:
                 ocr_results = extract_text(frame_path)
                 ocr_texts = [item["text"] for item in ocr_results[:6]]
             except Exception:
                 ocr_texts = []
+
+        # Evaluate shipping-label credibility for THIS specific frame
+        is_frame_credible_label = (
+            cat_scores.get("SHIPPING_LABEL", 0.0) >= _LABEL_SCORE_THRESHOLD
+            and bool(ocr_texts)
+        )
+        if is_frame_credible_label:
+            has_credible_shipping_label = True
+
+        # Frame-aware barcode verification:
+        # Only evaluate label MATCH or MISMATCH when barcode detection and credible
+        # shipping-label evidence occur in the SAME frame.
+        if is_frame_credible_label and codes:
+            frame_code_texts = [c["text"] for c in codes]
+            confirmed_label_code_texts.extend(frame_code_texts)
+            if expected_barcode:
+                if any(expected_barcode in text for text in frame_code_texts):
+                    confirmed_label_match = True
+                else:
+                    confirmed_label_mismatch = True
 
         # D. Object Detection & Reference Image Crop Comparison
         detections: List[DetectionBox] = []
@@ -365,21 +405,28 @@ def analyze_video_evidence(
     avg_quality = round(float(np.mean([e.quality_score for e in evidence_items])), 4) if evidence_items else 0.0
 
     # A. Label Verification
-    if best_label_match or (expected_barcode and barcode_found_val and expected_barcode in barcode_found_val):
+    # Frame-aware rules:
+    # - MATCH: The expected barcode is decoded in a frame that independently satisfies
+    #   the shipping-label evidence condition (SHIPPING_LABEL >= 0.55 and OCR text).
+    # - MISMATCH: A conflicting barcode is decoded in a frame that independently satisfies
+    #   the shipping-label evidence condition (and expected barcode was provided and not matched).
+    # - LIKELY_MATCH: Credible shipping-label evidence (SHIPPING_LABEL >= 0.55 and OCR text)
+    #   exists, but no readable barcode was available in that frame.
+    # - INSUFFICIENT_EVIDENCE: No credible shipping-label evidence exists in any frame.
+    #   (An unrelated QR on product packaging in one frame and shipping label OCR in another
+    #   will not produce MATCH or MISMATCH).
+    if confirmed_label_match:
         label_res = VideoVerificationResultStatus.MATCH
         label_conf = 0.95
-    elif barcode_found_val:
-        label_res = VideoVerificationResultStatus.MISMATCH if expected_barcode else VideoVerificationResultStatus.MATCH
-        label_conf = 0.90
+    elif confirmed_label_mismatch:
+        label_res = VideoVerificationResultStatus.MISMATCH
+        label_conf = 0.80
+    elif has_credible_shipping_label:
+        label_res = VideoVerificationResultStatus.LIKELY_MATCH
+        label_conf = 0.65
     else:
-        # Check if shipping label evidence was extracted
-        label_frames = [e for e in evidence_items if e.category == EvidenceCategory.SHIPPING_LABEL]
-        if label_frames and any(e.ocr_text for e in label_frames):
-            label_res = VideoVerificationResultStatus.LIKELY_MATCH
-            label_conf = 0.65
-        else:
-            label_res = VideoVerificationResultStatus.INSUFFICIENT_EVIDENCE
-            label_conf = 0.0
+        label_res = VideoVerificationResultStatus.INSUFFICIENT_EVIDENCE
+        label_conf = 0.0
 
     # B. Product Identity
     if reference_images and best_product_sim > 0.0:
@@ -450,8 +497,14 @@ def analyze_video_evidence(
 
     # Construct explanation narrative
     reasons: List[str] = []
-    if barcode_found_val:
-        reasons.append(f"Barcode '{barcode_found_val}' detected on shipping label.")
+    if confirmed_label_match and confirmed_label_code_texts:
+        label_code_str = "\n".join(confirmed_label_code_texts)
+        reasons.append(f"Expected barcode confirmed on shipping label (decoded: '{label_code_str}').")
+    elif confirmed_label_mismatch and confirmed_label_code_texts:
+        label_code_str = "\n".join(confirmed_label_code_texts)
+        reasons.append(f"Shipping label contains conflicting barcode (decoded: '{label_code_str}', expected: '{expected_barcode}').")
+    elif barcode_found_val:
+        reasons.append(f"Barcode(s) decoded from video frames (may be product packaging, not shipping label): '{barcode_found_val}'.")
     if ref_sim is not None:
         reasons.append(f"Product reference similarity score is {best_product_sim:.2f}.")
     if max_detected_quantity > 0:
