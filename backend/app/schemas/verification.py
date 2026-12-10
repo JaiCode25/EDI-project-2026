@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import List, Optional
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.schemas.enums import Platform, VerificationStatus
 from app.schemas.order import OrderSummary
@@ -16,6 +16,18 @@ class BarcodeVerificationRequest(BaseModel):
     expected_product_name: Optional[str] = Field(None, description="Product name expected by user")
     evidence_frame: Optional[str] = Field(None, description="Filename of frame containing barcode")
     video_timestamp_seconds: Optional[float] = Field(None, description="Timestamp in video when code was seen")
+
+    @field_validator("expected_platform", mode="before")
+    @classmethod
+    def normalize_expected_platform(cls, v):
+        if v is None or isinstance(v, Platform):
+            return v
+        if isinstance(v, str):
+            cleaned = v.strip().lower()
+            if not cleaned:
+                return None
+            return cleaned
+        return v
 
 
 class VerificationSessionRead(BaseModel):

@@ -70,6 +70,10 @@ class VerificationComponents(BaseModel):
     expected_quantity: Optional[int] = None
     condition: VideoVerificationResultStatus = VideoVerificationResultStatus.UNCERTAIN
     condition_confidence: float = Field(default=0.0, ge=0.0, le=1.0)
+    damage_severity_score: float = Field(default=0.0, ge=0.0, le=1.0)
+    evidence_confidence: float = Field(default=0.0, ge=0.0, le=1.0)
+    suspected_prior_opening: bool = False
+    package_condition_summary: Optional[str] = None
     label_verification: VideoVerificationResultStatus = VideoVerificationResultStatus.UNCERTAIN
     label_verification_confidence: float = Field(default=0.0, ge=0.0, le=1.0)
     video_evidence_quality_score: float = Field(default=0.0, ge=0.0, le=1.0)
@@ -92,4 +96,7 @@ class VideoEvidenceAnalysisResponse(BaseModel):
     explanation: str
     warnings: List[str] = Field(default_factory=list)
     model_metadata: Dict[str, Any] = Field(default_factory=dict)
+    uploaded_video_filename: Optional[str] = None
+    original_video_filename: Optional[str] = None
+    prepared_report: Optional[Dict[str, Any]] = None
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))

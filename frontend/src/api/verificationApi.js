@@ -44,6 +44,12 @@ export const verificationApi = {
     return res.data;
   },
 
+  // Demo product presets
+  async getDemoProducts() {
+    const res = await apiClient.get('/api/demo/products');
+    return res.data?.products || [];
+  },
+
   // Shipping label & barcode quick analysis
   async analyzeLabelMedia(file, extra = {}) {
     const formData = new FormData();
@@ -52,6 +58,12 @@ export const verificationApi = {
     if (extra.expected_order_id) formData.append('expected_order_id', extra.expected_order_id);
     if (extra.expected_customer_name) formData.append('expected_customer_name', extra.expected_customer_name);
     if (extra.expected_product_name) formData.append('expected_product_name', extra.expected_product_name);
+    if (extra.expected_colour) formData.append('expected_colour', extra.expected_colour);
+    if (extra.expected_model) formData.append('expected_model', extra.expected_model);
+    if (extra.expected_quantity !== undefined && extra.expected_quantity !== null && extra.expected_quantity !== '') {
+      formData.append('expected_quantity', String(extra.expected_quantity));
+    }
+    if (extra.prepared_mode) formData.append('prepared_mode', 'true');
 
     const res = await apiClient.post('/api/analyze', formData, {
       headers: { 'Content-Type': 'multipart/form-data' },
@@ -111,7 +123,12 @@ export const verificationApi = {
     return res.data;
   },
 
-  // Complaint Assistant
+  // Complaint Assistant & Email Center
+  async getEmailConfig() {
+    const res = await apiClient.get('/api/complaints/config');
+    return res.data;
+  },
+
   async checkComplaintEligibility(sessionId) {
     const res = await apiClient.get(`/api/complaints/eligibility/${encodeURIComponent(sessionId)}`);
     return res.data;
@@ -119,6 +136,39 @@ export const verificationApi = {
 
   async createComplaintDraft(payload) {
     const res = await apiClient.post('/api/complaints/drafts', payload);
+    return res.data;
+  },
+
+  async createComplaintFromFindings(payload) {
+    const res = await apiClient.post('/api/complaints/drafts/from-findings', payload);
+    return res.data;
+  },
+
+  async listComplaintDrafts(params = {}) {
+    const query = new URLSearchParams();
+    if (params.status && params.status !== 'all') query.set('status', params.status);
+    if (params.search) query.set('search', params.search);
+    if (params.verification_session_id) query.set('verification_session_id', params.verification_session_id);
+    const qs = query.toString();
+    const res = await apiClient.get(`/api/complaints/drafts${qs ? `?${qs}` : ''}`);
+    return res.data || [];
+  },
+
+  async getComplaintDraft(draftId) {
+    const res = await apiClient.get(`/api/complaints/drafts/${encodeURIComponent(draftId)}`);
+    return res.data;
+  },
+
+  async updateComplaintDraft(draftId, payload) {
+    const res = await apiClient.patch(`/api/complaints/drafts/${encodeURIComponent(draftId)}`, payload);
+    return res.data;
+  },
+
+  async sendComplaintDraft(draftId, confirmed, idempotencyKey = null) {
+    const res = await apiClient.post(`/api/complaints/drafts/${encodeURIComponent(draftId)}/send`, {
+      confirmed: Boolean(confirmed),
+      idempotency_key: idempotencyKey,
+    });
     return res.data;
   },
 };

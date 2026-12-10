@@ -84,7 +84,7 @@ class ComplaintDraftRead(BaseModel):
     recipient_email: str
     requested_resolution: str
     issue_types: List[str] = []
-    confidence_summary: Dict[str, float] = {}
+    confidence_summary: Dict[str, Any] = {}
     attached_evidence_filenames: List[str] = []
     disclaimers: List[str] = []
     delivery_status: str
@@ -97,6 +97,44 @@ class ComplaintDraftRead(BaseModel):
     warnings: List[str] = []
     intended_platform: Optional[str] = None
     destination_confirmed: bool = False
+    order_reference: Optional[str] = None
+
+
+class ComplaintFromFindingsCreate(BaseModel):
+    """Generate a complaint draft directly from verification findings (live or demo)."""
+    platform: Optional[str] = Field(None, max_length=100)
+    courier: Optional[str] = Field(None, max_length=100)
+    order_id: Optional[str] = Field(None, max_length=100)
+    tracking_number: Optional[str] = Field(None, max_length=100)
+    expected_product: Optional[str] = Field(None, max_length=255)
+    detected_product: Optional[str] = Field(None, max_length=255)
+    expected_quantity: Optional[int] = Field(None, ge=1)
+    detected_quantity: Optional[int] = Field(None, ge=0)
+    qr_verification_result: Optional[str] = None
+    shipping_label_ocr: Optional[str] = None
+    video_verification_summary: Optional[str] = None
+    package_condition: Optional[str] = None
+    damage_severity_score: Optional[float] = Field(None, ge=0.0, le=1.0)
+    evidence_confidence: Optional[float] = Field(None, ge=0.0, le=1.0)
+    suspected_prior_opening: bool = False
+    discrepancies: List[str] = Field(default_factory=list)
+    warnings: List[str] = Field(default_factory=list)
+    requested_resolution: ResolutionType = Field(default=ResolutionType.REPLACEMENT)
+    recipient_email: Optional[str] = Field(None, max_length=200)
+    custom_notes: Optional[str] = Field(None, max_length=2000)
+    verification_session_id: Optional[str] = None
+    uploaded_video_filename: Optional[str] = Field(None, max_length=255)
+    original_video_filename: Optional[str] = Field(None, max_length=255)
+    evidence_filenames: List[str] = Field(default_factory=list)
+
+    @field_validator("recipient_email")
+    @classmethod
+    def validate_recipient_email(cls, v: Optional[str]) -> Optional[str]:
+        if v is not None:
+            v = v.strip()
+            if v and ("@" not in v or "." not in v.split("@", 1)[1]):
+                raise ValueError("recipient_email must be a valid email address")
+        return v or None
 
 
 class ComplaintPreviewResponse(BaseModel):
@@ -115,6 +153,7 @@ class ComplaintPreviewResponse(BaseModel):
     issue_types: List[str] = []
     intended_platform: Optional[str] = None
     destination_confirmed: bool = False
+    order_reference: Optional[str] = None
 
 
 class ComplaintSendRequest(BaseModel):

@@ -109,6 +109,7 @@ class Settings(BaseSettings):
     complaint_smtp_username: Optional[str] = None
     complaint_smtp_password: Optional[str] = None
     complaint_smtp_starttls: bool = True
+    complaint_default_recipient: Optional[str] = None
     complaint_max_attachment_mb: int = 10
     platform_support_emails: Dict[str, str] = Field(
         default_factory=lambda: {

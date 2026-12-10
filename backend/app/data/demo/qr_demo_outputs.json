@@ -1,0 +1,69 @@
+{
+  "version": "1.0",
+  "data_source": "prepared_demonstration_data",
+  "records": [
+    {
+      "expected_filename": "realme_qr.png",
+      "associated_product": "realme Buds T200x",
+      "platform": "Flipkart",
+      "courier": "Ekart Logistics",
+      "order_id": "OD-REALME-T200X-1001",
+      "awb_tracking_number": "FMPC-REALME-2001",
+      "pin_code": null,
+      "product": "realme Buds T200x",
+      "model_colour": null,
+      "quantity": 1,
+      "qr_verification_status": "VERIFIED",
+      "decoded_payload": "OD-REALME-T200X-1001|FMPC-REALME-2001|REALME-BUDS-T200X",
+      "field_findings": [
+        "Order ID (OD-REALME-T200X-1001) matches the selected realme Buds T200x order.",
+        "AWB/Tracking number (FMPC-REALME-2001) is consistent with Flipkart / Ekart Logistics.",
+        "Product identifier on the shipping label matches realme Buds T200x (Quantity: 1)."
+      ],
+      "final_recommendation": "Shipping label and QR payload are verified for realme Buds T200x. Proceed to unboxing video verification.",
+      "prepared_data_indicator": true
+    },
+    {
+      "expected_filename": "boat_rockerz_qr.png",
+      "associated_product": "boAt Rockerz 430",
+      "platform": "Amazon",
+      "courier": "Amazon Transportation Services",
+      "order_id": "OD-BOAT-R430-4021",
+      "awb_tracking_number": "AMZN-BOAT-7741",
+      "pin_code": null,
+      "product": "boAt Rockerz 430",
+      "model_colour": null,
+      "quantity": 1,
+      "qr_verification_status": "VERIFIED",
+      "decoded_payload": "OD-BOAT-R430-4021|AMZN-BOAT-7741|BOAT-ROCKERZ-430",
+      "field_findings": [
+        "Order ID (OD-BOAT-R430-4021) matches the selected boAt Rockerz 430 order.",
+        "AWB/Tracking number (AMZN-BOAT-7741) is consistent with Amazon / Amazon Transportation Services.",
+        "Product identifier on the shipping label matches boAt Rockerz 430 (Quantity: 1)."
+      ],
+      "final_recommendation": "Shipping label and QR payload are verified for boAt Rockerz 430. Proceed to unboxing video verification.",
+      "prepared_data_indicator": true
+    },
+    {
+      "expected_filename": "vgr_trimmer_qr.png",
+      "associated_product": "VGR V-055 Trimmer",
+      "platform": "Flipkart",
+      "courier": "Ekart Logistics",
+      "order_id": "OD290920260550001234",
+      "awb_tracking_number": "VGR055-DEMO-2026-01",
+      "pin_code": "411037",
+      "product": "VGR V-055 Trimmer",
+      "model_colour": "V-055 / Black/Blue",
+      "quantity": 1,
+      "qr_verification_status": "VERIFIED",
+      "decoded_payload": "OD290920260550001234|VGR055-DEMO-2026-01|VGR-V055",
+      "field_findings": [
+        "Order ID (OD290920260550001234) matches the selected VGR V-055 Trimmer order.",
+        "AWB/Tracking number (VGR055-DEMO-2026-01) and delivery PIN code (411037) match the order record.",
+        "Product identifier on the shipping label matches VGR V-055 Trimmer (Model: V-055, Quantity: 1)."
+      ],
+      "final_recommendation": "Shipping label and QR payload are verified for VGR V-055 Trimmer. Proceed to unboxing video verification to inspect the actual contents inside the box.",
+      "prepared_data_indicator": true
+    }
+  ]
+}

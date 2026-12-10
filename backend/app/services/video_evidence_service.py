@@ -475,17 +475,58 @@ def analyze_video_evidence(
             qty_res = VideoVerificationResultStatus.UNCERTAIN
             qty_conf = 0.20
 
-    # D. Condition
+    # D. Condition: Separate Damage Severity Score & Evidence Confidence
     max_damage = max(damage_scores) if damage_scores else 0.0
-    if max_damage >= 0.88:
+    non_blur_items = [e for e in evidence_items if not e.is_blur]
+    clear_fraction = (len(non_blur_items) / len(evidence_items)) if evidence_items else 0.0
+    pkg_cond_scores = [e.category_scores.get("PACKAGE_CONDITION", 0.0) for e in evidence_items]
+    max_pkg_cond = max(pkg_cond_scores) if pkg_cond_scores else 0.0
+    suspected_prior_opening = False
+    package_condition_summary = "No visible product or severe packaging damage observed."
+    condition_warnings: List[str] = []
+
+    if max_damage >= 0.88 and avg_quality >= 0.45 and len(non_blur_items) >= 2:
         cond_res = VideoVerificationResultStatus.DAMAGED
         cond_conf = round(max_damage, 4)
+        top_damage = sorted(damage_scores, reverse=True)[:2]
+        damage_severity_score = round(float(np.mean(top_damage)), 4)
+        evidence_confidence = round(min(1.0, avg_quality * 0.60 + clear_fraction * 0.25 + max_damage * 0.15), 4)
+        package_condition_summary = "Visible physical damage or broken seal supported by clear multi-frame evidence."
     elif max_damage >= 0.72:
-        cond_res = VideoVerificationResultStatus.LIKELY_DAMAGED
-        cond_conf = round(max_damage, 4)
+        if avg_quality < 0.50 or len(non_blur_items) < 2:
+            # Suspected prior opening / damage concern without clear conclusive video evidence
+            cond_res = VideoVerificationResultStatus.UNCERTAIN
+            suspected_prior_opening = True
+            damage_severity_score = round(min(0.28, max_damage * 0.32), 4)
+            evidence_confidence = round(min(0.42, avg_quality * 0.65 + clear_fraction * 0.20), 4)
+            cond_conf = evidence_confidence
+            package_condition_summary = (
+                "The package condition raises a concern about possible prior opening, "
+                "but the available recording does not conclusively establish tampering."
+            )
+            condition_warnings.append(package_condition_summary)
+        else:
+            cond_res = VideoVerificationResultStatus.LIKELY_DAMAGED
+            cond_conf = round(max_damage, 4)
+            damage_severity_score = round(max_damage * 0.75, 4)
+            evidence_confidence = round(min(1.0, avg_quality * 0.65 + clear_fraction * 0.25 + 0.10), 4)
+            package_condition_summary = "Moderate surface damage cues observed; manual confirmation recommended."
+    elif max_pkg_cond >= 0.65 and (avg_quality < 0.45 or len(non_blur_items) < 2):
+        cond_res = VideoVerificationResultStatus.UNCERTAIN
+        suspected_prior_opening = True
+        damage_severity_score = round(min(0.22, max_damage * 0.30), 4)
+        evidence_confidence = round(min(0.38, avg_quality * 0.60 + clear_fraction * 0.20), 4)
+        cond_conf = evidence_confidence
+        package_condition_summary = (
+            "The package condition raises a concern about possible prior opening, "
+            "but the available recording does not conclusively establish tampering."
+        )
+        condition_warnings.append(package_condition_summary)
     else:
         cond_res = VideoVerificationResultStatus.NO_VISIBLE_DAMAGE
         cond_conf = 0.85
+        damage_severity_score = round(min(0.15, max_damage * 0.20), 4)
+        evidence_confidence = round(min(1.0, avg_quality * 0.70 + clear_fraction * 0.30), 4) if evidence_items else 0.0
 
     # E. Overall Verification Decision
     if label_res == VideoVerificationResultStatus.MISMATCH or prod_res == VideoVerificationResultStatus.MISMATCH or qty_res == VideoVerificationResultStatus.MISMATCH or cond_res == VideoVerificationResultStatus.DAMAGED:
@@ -516,7 +557,7 @@ def analyze_video_evidence(
 
     explanation = " ".join(reasons) if reasons else "Video evidence was captured across multiple categories; manual inspection recommended."
 
-    warnings: List[str] = []
+    warnings: List[str] = list(condition_warnings)
     if duration > settings.video_max_duration_seconds:
         warnings.append(f"Video duration ({duration}s) exceeds recommended maximum.")
     if avg_quality < 0.40:
@@ -531,6 +572,10 @@ def analyze_video_evidence(
         expected_quantity=exp_qty,
         condition=cond_res,
         condition_confidence=cond_conf,
+        damage_severity_score=damage_severity_score,
+        evidence_confidence=evidence_confidence,
+        suspected_prior_opening=suspected_prior_opening,
+        package_condition_summary=package_condition_summary,
         label_verification=label_res,
         label_verification_confidence=label_conf,
         video_evidence_quality_score=avg_quality,

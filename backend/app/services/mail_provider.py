@@ -47,6 +47,11 @@ ALLOWED_ATTACHMENT_MIMES = {
     "application/pdf": [".pdf"],
     "application/json": [".json"],
     "text/html": [".html"],
+    "video/mp4": [".mp4"],
+    "video/quicktime": [".mov"],
+    "video/x-msvideo": [".avi"],
+    "video/x-matroska": [".mkv"],
+    "video/webm": [".webm"],
 }
 
 BLOCKED_PATTERNS = [
@@ -113,6 +118,7 @@ def validate_and_prepare_attachments(
                 break
 
         if not file_found:
+            warnings.append(f"Attachment '{clean_name}' was not found in storage and could not be attached.")
             continue
 
         # Check file extension against allowed MIME types

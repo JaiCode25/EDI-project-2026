@@ -9,6 +9,7 @@ from app.config import settings
 from app.database.connection import get_db
 from app.database.models import Order, ProductReference, VerificationSession
 from app.schemas.video_evidence import VideoEvidenceAnalysisResponse
+from app.services.demo_lookup_service import DemoValidationError, apply_prepared_video_result
 from app.services.file_handler import save_upload
 from app.services.video_evidence_service import analyze_video_evidence
 
@@ -25,6 +26,9 @@ async def analyze_video(
     expected_platform: Optional[str] = Form(None),
     expected_quantity: Optional[int] = Form(1),
     expected_colour: Optional[str] = Form(None),
+    prepared_mode: bool = Form(False),
+    qr_filename: Optional[str] = Form(None),
+    qr_associated_product: Optional[str] = Form(None),
     db: Session = Depends(get_db),
 ):
     """Analyze an unboxing video to extract categorized visual evidence and detect delivered products.
@@ -103,6 +107,24 @@ async def analyze_video(
             expected_barcode,
         )
 
+        result.uploaded_video_filename = saved_video_path.name
+        result.original_video_filename = file.filename or saved_video_path.name
+
+        if prepared_mode:
+            result = apply_prepared_video_result(
+                result,
+                original_filename=file.filename or saved_video_path.name,
+                saved_video_filename=saved_video_path.name,
+                selected_product=target_prod_name,
+                qr_filename=qr_filename,
+                qr_associated_product=qr_associated_product,
+            )
+
+        # Persist updated JSON result (with uploaded_video_filename / prepared_report)
+        result_path = settings.result_dir / f"video_{result.video_id}.json"
+        if result_path.parent.exists():
+            result_path.write_text(result.model_dump_json(indent=2), encoding="utf-8")
+
         # 4. If verification session provided, link analysis
         if verification_session_id:
             session_rec = db.get(VerificationSession, verification_session_id)
@@ -113,6 +135,11 @@ async def analyze_video(
                 db.commit()
 
         return result
+    except DemoValidationError as demo_err:
+        raise HTTPException(
+            status_code=demo_err.status_code,
+            detail=demo_err.message,
+        ) from demo_err
     except ValueError as val_err:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,

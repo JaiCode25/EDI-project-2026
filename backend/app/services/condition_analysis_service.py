@@ -101,8 +101,17 @@ def evaluate_condition(db: Session, order_id: str, session_id: str, media_path: 
     useful = [(f, m) for f, m in zip(frames, result.supporting_frames) if m.quality_adequate]
     if not useful:
         result.warnings.append("Evidence is blurred, poorly exposed, too small or unreadable.")
+        result.damage_severity_score = 0.0
+        result.evidence_confidence = 0.0
+        if evidence_type == EvidenceType.OPENED_PACKAGE:
+            result.suspected_prior_opening = True
+            result.warnings.append(
+                "The package condition raises a concern about possible prior opening, but the available recording does not conclusively establish tampering."
+            )
     elif evidence_type == EvidenceType.UNKNOWN:
         result.status = ConditionStatus.MANUAL_REVIEW_REQUIRED
+        result.damage_severity_score = 0.0
+        result.evidence_confidence = round(min(0.45, len(useful) * 0.15), 4)
         result.warnings.append("Specify whether the evidence shows a product, sealed package or opened package.")
     else:
         # Stored references describe products. Never compare packaging against a
@@ -133,11 +142,22 @@ def decide_condition(result: ConditionAnalysisResult, media_type: str) -> None:
     supporting = [c.supports_surface_change for c in result.visual_cues]
     strong = [s.damage >= settings.condition_damage_threshold for s in scores]
     enough_frames = media_type == "image" or len(scores) >= 2
+
+    avg_damage = float(np.mean([s.damage for s in scores])) if scores else 0.0
+    avg_margin = float(np.mean([s.margin for s in scores])) if scores else 0.0
+    frame_factor = 0.65 if media_type == "image" else min(1.0, len(scores) / 3.0)
+    aligned_factor = 1.0 if all(c.reference_aligned for c in result.visual_cues) else 0.7
+    raw_evidence_conf = round(min(1.0, (frame_factor * 0.5 + avg_margin * 0.5) * aligned_factor), 4)
+
     if any(positive) and any(negative):
         result.status = ConditionStatus.MANUAL_REVIEW_REQUIRED
+        result.evidence_confidence = round(min(0.40, raw_evidence_conf), 4)
+        result.damage_severity_score = round(min(0.25, avg_damage * 0.35), 4)
         result.warnings.append("Useful frames disagree about visible condition.")
     elif not enough_frames:
         result.status = ConditionStatus.INSUFFICIENT_EVIDENCE
+        result.evidence_confidence = round(min(0.35, raw_evidence_conf), 4)
+        result.damage_severity_score = round(min(0.20, avg_damage * 0.30), 4)
         result.warnings.append("Video requires at least two useful observations.")
     elif all(positive) and all(supporting):
         # A single picture cannot establish strong multi-view damage agreement.
@@ -145,14 +165,36 @@ def decide_condition(result: ConditionAnalysisResult, media_type: str) -> None:
         result.damage_detected = True if result.status == ConditionStatus.DAMAGED else None
         result.damage_categories = ["visible_surface_change"]
         result.confidence = round(min(s.damage for s in scores), 4)
+        result.damage_severity_score = round(avg_damage, 4)
+        result.evidence_confidence = raw_evidence_conf
         result.mismatch_reasons.append("Damage prompts and comparable surface-change cues agree; human confirmation is required.")
     elif all(negative) and not any(supporting):
         result.status = ConditionStatus.NO_VISIBLE_DAMAGE
         result.damage_detected = False
         result.confidence = round(min(s.intact for s in scores), 4)
+        result.damage_severity_score = round(min(0.10, avg_damage * 0.2), 4)
+        result.evidence_confidence = round(min(1.0, frame_factor * 0.5 + avg_margin * 0.5), 4)
         result.warnings.append("No visible damage detected in the supplied views; unseen surfaces remain unassessed.")
     else:
         result.status = ConditionStatus.MANUAL_REVIEW_REQUIRED
+        result.evidence_confidence = round(min(0.42, raw_evidence_conf), 4)
+        result.damage_severity_score = round(min(0.25, avg_damage * 0.35), 4)
         result.warnings.append("Insufficient prompt margin, frame agreement or independent structural support; damage is unconfirmed.")
+
+    # Special case: suspected prior opening without clear, conclusive evidence
+    if (
+        result.evidence_type == EvidenceType.OPENED_PACKAGE
+        and result.status in (ConditionStatus.MANUAL_REVIEW_REQUIRED, ConditionStatus.INSUFFICIENT_EVIDENCE)
+    ):
+        result.suspected_prior_opening = True
+        result.damage_severity_score = round(min(0.25, result.damage_severity_score), 4)
+        result.evidence_confidence = round(min(0.38, result.evidence_confidence), 4)
+        cautious_msg = (
+            "The package condition raises a concern about possible prior opening, "
+            "but the available recording does not conclusively establish tampering."
+        )
+        if cautious_msg not in result.warnings:
+            result.warnings.append(cautious_msg)
+
     if not all(c.reference_aligned for c in result.visual_cues):
         result.warnings.append("Comparable reference alignment unavailable for one or more frames. Packaging needs human review for positive damage signals.")

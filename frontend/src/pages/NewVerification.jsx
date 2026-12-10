@@ -1,8 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { useNavigate, useLocation } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import {
   Package,
-  Image as ImageIcon,
   FileText,
   Film,
   UploadCloud,
@@ -11,10 +10,8 @@ import {
   ArrowRight,
   ArrowLeft,
   X,
-  Play,
   ScanBarcode,
   Loader2,
-  Layers,
   Sparkles,
   Info,
 } from 'lucide-react';
@@ -22,10 +19,11 @@ import { verificationApi } from '../api/verificationApi';
 
 const STEPS = [
   { id: 1, title: 'Order Details', icon: Package },
-  { id: 2, title: 'Product Reference', icon: ImageIcon },
-  { id: 3, title: 'Shipping Label', icon: FileText },
-  { id: 4, title: 'Unboxing Video', icon: Film },
+  { id: 2, title: 'Shipping Label / QR', icon: FileText },
+  { id: 3, title: 'Unboxing Video', icon: Film },
 ];
+
+const PLATFORM_OPTIONS = ['Amazon', 'Flipkart', 'Blinkit', 'Other'];
 
 const LABEL_SUMMARY_FIELDS = [
   ['Platform', 'platform'],
@@ -38,151 +36,224 @@ const LABEL_SUMMARY_FIELDS = [
   ['Quantity', 'quantity'],
 ];
 
+const FALLBACK_PRODUCTS = [
+  {
+    product: 'realme Buds T200x',
+    platform: 'Flipkart',
+    courier: 'Ekart Logistics',
+    order_id: 'OD-REALME-T200X-1001',
+    awb_tracking_number: 'FMPC-REALME-2001',
+    pin_code: null,
+    model_colour: null,
+    model: null,
+    colour: null,
+    quantity: 1,
+  },
+  {
+    product: 'boAt Rockerz 430',
+    platform: 'Amazon',
+    courier: 'Amazon Transportation Services',
+    order_id: 'OD-BOAT-R430-4021',
+    awb_tracking_number: 'AMZN-BOAT-7741',
+    pin_code: null,
+    model_colour: null,
+    model: null,
+    colour: null,
+    quantity: 1,
+  },
+  {
+    product: 'VGR V-055 Trimmer',
+    platform: 'Flipkart',
+    courier: 'Ekart Logistics',
+    order_id: 'OD290920260550001234',
+    awb_tracking_number: 'VGR055-DEMO-2026-01',
+    pin_code: '411037',
+    model_colour: 'V-055 / Black/Blue',
+    model: 'V-055',
+    colour: 'Black/Blue',
+    quantity: 1,
+  },
+];
+
 export default function NewVerification() {
   const navigate = useNavigate();
-  const location = useLocation();
 
   const [currentStep, setCurrentStep] = useState(1);
-  const [orders, setOrders] = useState([]);
-  const [loadingOrders, setLoadingOrders] = useState(true);
+  const [productPresets, setProductPresets] = useState(FALLBACK_PRODUCTS);
+  const [loadingPresets, setLoadingPresets] = useState(true);
 
-  // Form State
-  const [selectedOrderId, setSelectedOrderId] = useState('');
-  const [platform, setPlatform] = useState('flipkart');
-  const [orderId, setOrderId] = useState('');
-  const [trackingId, setTrackingId] = useState('');
-  const [productName, setProductName] = useState('');
-  const [colour, setColour] = useState('');
+  // Stage 1: Editable Customer Order Details State
+  const [selectedProductPreset, setSelectedProductPreset] = useState(FALLBACK_PRODUCTS[0].product);
+  const [platform, setPlatform] = useState(FALLBACK_PRODUCTS[0].platform);
+  const [expectedProductName, setExpectedProductName] = useState(FALLBACK_PRODUCTS[0].product);
+  const [expectedColour, setExpectedColour] = useState('');
+  const [expectedModel, setExpectedModel] = useState('');
   const [quantity, setQuantity] = useState(1);
-  const [courier, setCourier] = useState('');
-  const [pinCode, setPinCode] = useState('');
 
-  // Media State
-  const [referenceFile, setReferenceFile] = useState(null);
-  const [referencePreview, setReferencePreview] = useState(null);
-  const [existingReferences, setExistingReferences] = useState([]);
-
+  // Stage 2: Shipping Label / QR State
   const [labelFile, setLabelFile] = useState(null);
   const [labelPreview, setLabelPreview] = useState(null);
   const [labelScanning, setLabelScanning] = useState(false);
   const [labelScanResult, setLabelScanResult] = useState(null);
+  const [labelError, setLabelError] = useState(null);
 
+  // Stage 3: Unboxing Video State
   const [videoFile, setVideoFile] = useState(null);
   const [videoPreviewUrl, setVideoPreviewUrl] = useState(null);
   const [videoDuration, setVideoDuration] = useState(0);
 
-  // Execution State
+  // Execution & Duplicate-Submission Guards
   const [uploadProgress, setUploadProgress] = useState(0);
   const [analyzing, setAnalyzing] = useState(false);
   const [analysisStatusText, setAnalysisStatusText] = useState('');
   const [error, setError] = useState(null);
+  const qrSubmittingRef = useRef(false);
+  const videoSubmittingRef = useRef(false);
 
-  // Load orders on mount
+  const invalidateQrVerification = () => {
+    setLabelScanResult(null);
+    setLabelError(null);
+    setError(null);
+  };
+
+  const applyProductPreset = (preset) => {
+    if (!preset) return;
+    setSelectedProductPreset(preset.product || '');
+    setPlatform(preset.platform || 'Flipkart');
+    setExpectedProductName(preset.product || '');
+    setExpectedColour(preset.colour || '');
+    setExpectedModel(preset.model || '');
+    setQuantity(preset.quantity || 1);
+  };
+
   useEffect(() => {
-    const fetchOrders = async () => {
+    let mounted = true;
+    const fetchPresets = async () => {
       try {
-        const ords = await verificationApi.getOrders();
-        setOrders(ords);
-
-        // Pre-fill if navigation came with selected order
-        if (location.state?.selectedOrder) {
-          applyOrder(location.state.selectedOrder);
-        } else if (ords.length > 0) {
-          applyOrder(ords[0]);
+        const products = await verificationApi.getDemoProducts();
+        if (mounted && Array.isArray(products) && products.length > 0) {
+          setProductPresets(products);
+          applyProductPreset(products[0]);
         }
-      } catch (err) {
-        console.error('Failed to load orders', err);
+      } catch {
+        // Use fallback presets if backend is unavailable on initial load
       } finally {
-        setLoadingOrders(false);
+        if (mounted) setLoadingPresets(false);
       }
     };
-    fetchOrders();
-  }, [location.state]);
+    fetchPresets();
+    return () => {
+      mounted = false;
+    };
+  }, []);
 
-  const applyOrder = async (ord) => {
-    if (!ord) return;
-    setSelectedOrderId(ord.order_id);
-    setPlatform(ord.platform || 'flipkart');
-    setOrderId(ord.order_id || '');
-    setTrackingId(ord.tracking_id || '');
-
-    const firstItem = ord.items?.[0] || {};
-    setProductName(firstItem.product_name || '');
-    setColour(firstItem.colour || '');
-    setQuantity(firstItem.expected_quantity || 1);
-
-    // Load any existing reference images for this order
-    try {
-      const refs = await verificationApi.getOrderReferences(ord.order_id);
-      setExistingReferences(refs);
-    } catch {
-      setExistingReferences([]);
-    }
-  };
-
-  const handleOrderSelect = (e) => {
-    const oId = e.target.value;
-    if (oId === 'custom') {
-      setSelectedOrderId('custom');
-      setOrderId('');
-      setTrackingId('');
-      setProductName('');
-      setColour('');
-      setQuantity(1);
-      setExistingReferences([]);
-      return;
-    }
-    const found = orders.find((o) => o.order_id === oId);
+  const handleProductSelect = (e) => {
+    const prodName = e.target.value;
+    const found = productPresets.find((p) => p.product === prodName);
     if (found) {
-      applyOrder(found);
+      applyProductPreset(found);
+      invalidateQrVerification();
     }
   };
 
-  // Reference file selection
-  const handleReferenceChange = (e) => {
-    const file = e.target.files?.[0];
-    if (file) {
-      setReferenceFile(file);
-      setReferencePreview(URL.createObjectURL(file));
-    }
-  };
-
-  // Label file selection
+  // Label file selection / replacement
   const handleLabelChange = (e) => {
     const file = e.target.files?.[0];
     if (file) {
       setLabelFile(file);
       setLabelPreview(URL.createObjectURL(file));
-      setLabelScanResult(null);
+      invalidateQrVerification();
     }
+  };
+
+  const handleRemoveLabel = () => {
+    setLabelFile(null);
+    setLabelPreview(null);
+    invalidateQrVerification();
   };
 
   const handleScanLabel = async () => {
-    if (!labelFile) return;
+    if (!labelFile || qrSubmittingRef.current) return null;
+    if (!expectedProductName.trim()) {
+      setError('Please enter the expected product name in Step 1 before verifying the shipping label.');
+      return null;
+    }
+
+    qrSubmittingRef.current = true;
     setLabelScanning(true);
     setLabelScanResult(null);
+    setLabelError(null);
     setError(null);
+
     try {
       const result = await verificationApi.analyzeLabelMedia(labelFile, {
         expected_platform: platform,
-        expected_order_id: orderId,
-        expected_product_name: productName,
+        expected_product_name: expectedProductName.trim(),
+        expected_colour: expectedColour.trim() || undefined,
+        expected_model: expectedModel.trim() || undefined,
+        expected_quantity: quantity,
+        prepared_mode: true,
       });
       setLabelScanResult(result);
+      if (result?.prepared_qr_report?.comparison_status === 'MISMATCH') {
+        const msg =
+          result.prepared_qr_report.discrepancy_message ||
+          'Order detail discrepancy detected. Please review the highlighted fields before continuing.';
+        setLabelError(msg);
+      }
+      return result;
     } catch (err) {
-      setError(`Label OCR failed: ${err.message}`);
+      const msg = err.message || 'The uploaded file could not be validated. Please check the file and try again.';
+      setLabelError(msg);
+      setError(msg);
+      return null;
     } finally {
       setLabelScanning(false);
+      qrSubmittingRef.current = false;
     }
   };
 
-  // Video file selection
+  const qrComparisonPassed = Boolean(
+    labelScanResult &&
+      labelScanResult.prepared_qr_report?.comparison_status === 'MATCH' &&
+      labelScanResult.prepared_qr_report?.can_proceed === true &&
+      !labelError
+  );
+
+  const mismatchedFields = labelScanResult?.prepared_qr_report?.mismatched_fields || [];
+  const mismatchedFieldKeys = new Set(mismatchedFields.map((m) => m.field));
+
+  const handleProceedToVideo = async () => {
+    if (!labelFile) {
+      setError('Please upload a shipping-label/QR image before proceeding.');
+      return;
+    }
+    let scanData = labelScanResult;
+    if (!scanData) {
+      scanData = await handleScanLabel();
+      if (!scanData) return;
+    }
+    if (
+      scanData?.prepared_qr_report?.comparison_status !== 'MATCH' ||
+      scanData?.prepared_qr_report?.can_proceed !== true
+    ) {
+      setError(
+        scanData?.prepared_qr_report?.discrepancy_message ||
+          'Order detail discrepancy detected. Please review the highlighted fields before continuing.'
+      );
+      return;
+    }
+    setError(null);
+    setCurrentStep(3);
+  };
+
+  // Video file selection / replacement
   const handleVideoChange = (e) => {
     const file = e.target.files?.[0];
     if (file) {
       const ext = file.name.split('.').pop().toLowerCase();
       if (!['mp4', 'mov', 'avi', 'mkv', 'webm'].includes(ext)) {
-        setError(`Unsupported video format '.${ext}'. Please choose an MP4, MOV, or WEBM video.`);
+        setError(`Unsupported video format '.${ext}'. Please choose an MP4, MOV, MKV, AVI, or WEBM video.`);
         return;
       }
       setVideoFile(file);
@@ -192,29 +263,40 @@ export default function NewVerification() {
     }
   };
 
-  // Execute full video analysis
+  const handleRemoveVideo = () => {
+    setVideoFile(null);
+    setVideoPreviewUrl(null);
+    setVideoDuration(0);
+    setError(null);
+  };
+
+  // Execute full video analysis (guarded against duplicate clicks/re-renders)
   const handleStartAnalysis = async () => {
-    if (!videoFile) {
-      setError('Please select an unboxing video before starting analysis.');
+    if (!videoFile || videoSubmittingRef.current || analyzing) {
+      if (!videoFile) setError('Please select an unboxing video before starting analysis.');
+      return;
+    }
+    if (!qrComparisonPassed) {
+      setError('Please complete shipping-label verification without discrepancies before analyzing the video.');
       return;
     }
 
+    videoSubmittingRef.current = true;
     setAnalyzing(true);
     setError(null);
     setUploadProgress(0);
-    setAnalysisStatusText('Uploading video to backend...');
+    setAnalysisStatusText('Uploading video for verification...');
 
+    const qrReport = labelScanResult?.prepared_qr_report || {};
     const formData = new FormData();
     formData.append('file', videoFile);
+    formData.append('prepared_mode', 'true');
 
-    if (referenceFile) {
-      formData.append('reference_image', referenceFile);
+    if (qrReport.order_id) {
+      formData.append('order_id', qrReport.order_id);
     }
-    if (orderId) {
-      formData.append('order_id', orderId);
-    }
-    if (productName) {
-      formData.append('expected_product_name', productName);
+    if (expectedProductName.trim()) {
+      formData.append('expected_product_name', expectedProductName.trim());
     }
     if (platform) {
       formData.append('expected_platform', platform);
@@ -222,46 +304,64 @@ export default function NewVerification() {
     if (quantity) {
       formData.append('expected_quantity', String(quantity));
     }
-    if (colour) {
-      formData.append('expected_colour', colour);
+    if (expectedColour.trim()) {
+      formData.append('expected_colour', expectedColour.trim());
+    }
+    if (labelFile?.name) {
+      formData.append('qr_filename', labelFile.name);
+    }
+    if (qrReport.associated_product) {
+      formData.append('qr_associated_product', qrReport.associated_product);
     }
 
+    let statusTimer;
+    let statusTimer2;
+    let statusTimer3;
+
     try {
-      // Step tracker simulator during CPU inference
-      const statusTimer = setTimeout(() => {
-        setAnalysisStatusText('Running PySceneDetect & adaptive frame candidate extraction...');
+      statusTimer = setTimeout(() => {
+        setAnalysisStatusText('Extracting key frames and evaluating package presentation...');
       }, 3000);
 
-      const statusTimer2 = setTimeout(() => {
-        setAnalysisStatusText('Executing OpenCLIP ViT-B-32 zero-shot relevance & YOLOv8 detection...');
+      statusTimer2 = setTimeout(() => {
+        setAnalysisStatusText('Analyzing unboxing continuity and product consistency...');
       }, 7000);
 
-      const statusTimer3 = setTimeout(() => {
-        setAnalysisStatusText('Fusing multi-channel verification and synthesizing confidence scores...');
+      statusTimer3 = setTimeout(() => {
+        setAnalysisStatusText('Finalizing verification findings...');
       }, 12000);
 
       const response = await verificationApi.analyzeVideoEvidence(formData, (progress) => {
         setUploadProgress(progress);
         if (progress === 100) {
-          setAnalysisStatusText('Video uploaded. Processing AI models on CPU...');
+          setAnalysisStatusText('Video uploaded. Processing verification checks...');
         }
       });
 
-      clearTimeout(statusTimer);
-      clearTimeout(statusTimer2);
-      clearTimeout(statusTimer3);
-
-      // Navigate to Evidence Viewer with the result
-      navigate('/evidence', {
+      navigate('/results', {
         state: {
           analysis: response,
+          qrAnalysis: labelScanResult,
+          customerOrderDetails: {
+            platform,
+            product: expectedProductName.trim(),
+            colour: expectedColour.trim() || null,
+            model: expectedModel.trim() || null,
+            quantity,
+          },
           videoLocalUrl: videoPreviewUrl,
         },
       });
     } catch (err) {
-      setError(err.message || 'Video analysis failed. Please try again.');
+      setError(
+        err.message || 'The supplied evidence could not be validated against the current order. Please review the submitted information.'
+      );
     } finally {
+      clearTimeout(statusTimer);
+      clearTimeout(statusTimer2);
+      clearTimeout(statusTimer3);
       setAnalyzing(false);
+      videoSubmittingRef.current = false;
     }
   };
 
@@ -271,14 +371,19 @@ export default function NewVerification() {
       <div className="bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
         <div className="flex items-center justify-between">
           {STEPS.map((s, idx) => {
-            const Icon = s.icon;
             const isCompleted = currentStep > s.id;
             const isCurrent = currentStep === s.id;
 
             return (
               <React.Fragment key={s.id}>
                 <button
-                  onClick={() => setCurrentStep(s.id)}
+                  type="button"
+                  disabled={analyzing}
+                  onClick={() => {
+                    if (s.id === 1 || s.id === 2 || (s.id === 3 && qrComparisonPassed)) {
+                      setCurrentStep(s.id);
+                    }
+                  }}
                   className={`flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-semibold transition-all ${
                     isCurrent
                       ? 'bg-blue-600 text-white shadow-sm'
@@ -319,36 +424,36 @@ export default function NewVerification() {
               <p>{error}</p>
             </div>
           </div>
-          <button onClick={() => setError(null)} className="text-rose-500 hover:text-rose-700">
+          <button type="button" onClick={() => setError(null)} className="text-rose-500 hover:text-rose-700">
             <X className="w-4 h-4" />
           </button>
         </div>
       )}
 
-      {/* STEP 1: Order Details */}
+      {/* STAGE 1: Order Details */}
       {currentStep === 1 && (
         <div className="bg-white rounded-xl border border-slate-200 p-6 shadow-sm space-y-6 animate-in fade-in">
           <div>
-            <h3 className="text-lg font-bold text-slate-900">Step 1: Select or Enter Order Details</h3>
+            <h3 className="text-lg font-bold text-slate-900">Step 1: Order Details</h3>
             <p className="text-xs text-slate-500">
-              Link this verification to an existing retail order or provide custom product specifications.
+              Select a product to pre-fill order details, or edit the fields below to match your purchase.
             </p>
           </div>
 
-          {/* Quick preset selector */}
           <div className="p-4 bg-slate-50 rounded-xl border border-slate-200/80">
-            <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-2">
-              Select Preset Demonstration Order:
+            <label htmlFor="product-select" className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-2">
+              Product Selection <span className="text-rose-500">*</span>
             </label>
             <select
-              value={selectedOrderId}
-              onChange={handleOrderSelect}
-              className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-sm text-slate-800 font-medium focus:ring-2 focus:ring-blue-500 focus:outline-none"
+              id="product-select"
+              value={selectedProductPreset}
+              onChange={handleProductSelect}
+              disabled={loadingPresets}
+              className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2.5 text-sm text-slate-800 font-medium focus:ring-2 focus:ring-blue-500 focus:outline-none"
             >
-              <option value="custom">-- Custom Order Input (Manual) --</option>
-              {orders.map((o) => (
-                <option key={o.order_id} value={o.order_id}>
-                  [{o.platform.toUpperCase()}] {o.order_id} - {o.items?.[0]?.product_name} (Qty: {o.items?.[0]?.expected_quantity})
+              {productPresets.map((p) => (
+                <option key={p.product} value={p.product}>
+                  {p.product}
                 </option>
               ))}
             </select>
@@ -356,226 +461,145 @@ export default function NewVerification() {
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Platform / Store <span className="text-rose-500">*</span>
+              <label htmlFor="platform-select" className="block text-xs font-semibold text-slate-700 mb-1">
+                Shopping Platform <span className="text-rose-500">*</span>
               </label>
               <select
+                id="platform-select"
                 value={platform}
-                onChange={(e) => setPlatform(e.target.value)}
-                className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-sm text-slate-800 focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                onChange={(e) => {
+                  setPlatform(e.target.value);
+                  invalidateQrVerification();
+                }}
+                className={`w-full bg-white border rounded-lg px-3 py-2 text-sm text-slate-800 font-medium focus:ring-2 focus:ring-blue-500 focus:outline-none ${
+                  mismatchedFieldKeys.has('platform') ? 'border-rose-500 ring-1 ring-rose-300' : 'border-slate-300'
+                }`}
               >
-                <option value="amazon">Amazon</option>
-                <option value="flipkart">Flipkart</option>
-                <option value="blinkit">Blinkit</option>
-                <option value="other">Other Retailer</option>
+                {PLATFORM_OPTIONS.map((opt) => (
+                  <option key={opt} value={opt}>
+                    {opt}
+                  </option>
+                ))}
               </select>
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Order ID <span className="text-rose-500">*</span>
+              <label htmlFor="quantity-input" className="block text-xs font-semibold text-slate-700 mb-1">
+                Quantity Ordered <span className="text-rose-500">*</span>
               </label>
               <input
-                type="text"
-                value={orderId}
-                onChange={(e) => setOrderId(e.target.value)}
-                placeholder="e.g. DEMO-OD-FLIPKART-88214"
-                className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-sm text-slate-800 focus:ring-2 focus:ring-blue-500 focus:outline-none font-mono"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                AWB / Tracking Number
-              </label>
-              <input
-                type="text"
-                value={trackingId}
-                onChange={(e) => setTrackingId(e.target.value)}
-                placeholder="e.g. FMPC000188214"
-                className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-sm text-slate-800 focus:ring-2 focus:ring-blue-500 focus:outline-none font-mono"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Expected Quantity <span className="text-rose-500">*</span>
-              </label>
-              <input
+                id="quantity-input"
                 type="number"
                 min="1"
-                max="20"
+                max="50"
                 value={quantity}
-                onChange={(e) => setQuantity(Math.max(1, parseInt(e.target.value) || 1))}
-                className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-sm text-slate-800 focus:ring-2 focus:ring-blue-500 focus:outline-none font-mono"
+                onChange={(e) => {
+                  setQuantity(Math.max(1, parseInt(e.target.value, 10) || 1));
+                  invalidateQrVerification();
+                }}
+                className={`w-full bg-white border rounded-lg px-3 py-2 text-sm text-slate-800 font-mono focus:ring-2 focus:ring-blue-500 focus:outline-none ${
+                  mismatchedFieldKeys.has('quantity') ? 'border-rose-500 ring-1 ring-rose-300' : 'border-slate-300'
+                }`}
               />
             </div>
 
             <div className="sm:col-span-2">
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
+              <label htmlFor="expected-product-input" className="block text-xs font-semibold text-slate-700 mb-1">
                 Expected Product Name <span className="text-rose-500">*</span>
               </label>
               <input
+                id="expected-product-input"
                 type="text"
-                value={productName}
-                onChange={(e) => setProductName(e.target.value)}
-                placeholder="e.g. Rocsil Analog Watch For Women or Realme Buds T200x"
-                className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-sm text-slate-800 focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                value={expectedProductName}
+                onChange={(e) => {
+                  setExpectedProductName(e.target.value);
+                  invalidateQrVerification();
+                }}
+                placeholder="Enter expected product name"
+                className={`w-full bg-white border rounded-lg px-3 py-2 text-sm text-slate-800 font-medium focus:ring-2 focus:ring-blue-500 focus:outline-none ${
+                  mismatchedFieldKeys.has('product') ? 'border-rose-500 ring-1 ring-rose-300' : 'border-slate-300'
+                }`}
               />
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Colour / Model / Variant
+              <label htmlFor="expected-colour-input" className="block text-xs font-semibold text-slate-700 mb-1">
+                Expected Colour <span className="text-slate-400 font-normal">(optional)</span>
               </label>
               <input
+                id="expected-colour-input"
                 type="text"
-                value={colour}
-                onChange={(e) => setColour(e.target.value)}
-                placeholder="e.g. Black / Gold / Silver"
-                className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-sm text-slate-800 focus:ring-2 focus:ring-blue-500 focus:outline-none"
+                value={expectedColour}
+                onChange={(e) => {
+                  setExpectedColour(e.target.value);
+                  invalidateQrVerification();
+                }}
+                placeholder="e.g. Black"
+                className={`w-full bg-white border rounded-lg px-3 py-2 text-sm text-slate-800 focus:ring-2 focus:ring-blue-500 focus:outline-none ${
+                  mismatchedFieldKeys.has('colour') ? 'border-rose-500 ring-1 ring-rose-300' : 'border-slate-300'
+                }`}
               />
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Delivery PIN Code
+              <label htmlFor="expected-model-input" className="block text-xs font-semibold text-slate-700 mb-1">
+                Expected Model <span className="text-slate-400 font-normal">(optional)</span>
               </label>
               <input
+                id="expected-model-input"
                 type="text"
-                value={pinCode}
-                onChange={(e) => setPinCode(e.target.value)}
-                placeholder="e.g. 411037"
-                className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-sm text-slate-800 focus:ring-2 focus:ring-blue-500 focus:outline-none font-mono"
+                value={expectedModel}
+                onChange={(e) => {
+                  setExpectedModel(e.target.value);
+                  invalidateQrVerification();
+                }}
+                placeholder="e.g. V-055"
+                className={`w-full bg-white border rounded-lg px-3 py-2 text-sm text-slate-800 focus:ring-2 focus:ring-blue-500 focus:outline-none ${
+                  mismatchedFieldKeys.has('model') ? 'border-rose-500 ring-1 ring-rose-300' : 'border-slate-300'
+                }`}
               />
             </div>
+          </div>
+
+          <div className="p-3 bg-slate-50 rounded-lg border border-slate-200 text-xs text-slate-600 flex items-center gap-2">
+            <Info className="w-4 h-4 text-blue-500 shrink-0" />
+            <span>Courier, Order ID, AWB/tracking number, and PIN code are extracted automatically from the shipping label in Step 2.</span>
           </div>
 
           <div className="flex justify-end pt-4 border-t border-slate-100">
             <button
-              onClick={() => setCurrentStep(2)}
+              type="button"
+              onClick={() => {
+                if (!expectedProductName.trim()) {
+                  setError('Please enter the expected product name before continuing.');
+                  return;
+                }
+                setError(null);
+                setCurrentStep(2);
+              }}
               className="inline-flex items-center gap-2 px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-sm font-semibold shadow-sm transition-all"
             >
-              <span>Next: Product Reference</span>
+              <span>Next: Shipping Label / QR</span>
               <ArrowRight className="w-4 h-4" />
             </button>
           </div>
         </div>
       )}
 
-      {/* STEP 2: Product Reference */}
+      {/* STAGE 2: Shipping Label / QR Upload */}
       {currentStep === 2 && (
         <div className="bg-white rounded-xl border border-slate-200 p-6 shadow-sm space-y-6 animate-in fade-in">
           <div>
-            <h3 className="text-lg font-bold text-slate-900">Step 2: Expected Product Reference Image</h3>
+            <h3 className="text-lg font-bold text-slate-900">Step 2: Shipping Label / QR Upload</h3>
             <p className="text-xs text-slate-500">
-              Provide an official reference image of the ordered product for OpenCLIP visual cosine comparison.
-            </p>
-          </div>
-
-          {/* Stored order references notice */}
-          {existingReferences.length > 0 && (
-            <div className="p-4 bg-blue-50 border border-blue-200 rounded-xl">
-              <div className="flex items-center gap-2 text-xs font-semibold text-blue-900 mb-2">
-                <Sparkles className="w-4 h-4 text-blue-600" />
-                <span>Found {existingReferences.length} Stored Reference Image(s) for Order {orderId}:</span>
-              </div>
-              <div className="flex gap-3 overflow-x-auto py-1">
-                {existingReferences.map((ref) => (
-                  <div key={ref.id} className="relative group rounded-lg overflow-hidden border border-blue-200 bg-white">
-                    <img
-                      src={verificationApi.getMediaUrl(`references/${ref.relative_path}`)}
-                      alt="Reference"
-                      className="w-24 h-24 object-cover"
-                    />
-                    <div className="absolute bottom-0 inset-x-0 bg-blue-900/80 text-white text-[10px] p-1 text-center font-mono truncate">
-                      {ref.original_filename}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* Upload new reference image */}
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-2">
-              Upload Reference Product Image (JPEG / PNG):
-            </label>
-            <div className="border-2 border-dashed border-slate-300 hover:border-blue-500 rounded-xl p-6 text-center transition-colors bg-slate-50/50">
-              {referencePreview ? (
-                <div className="flex flex-col items-center">
-                  <img
-                    src={referencePreview}
-                    alt="Uploaded Reference"
-                    className="max-h-48 rounded-lg shadow-sm border border-slate-200 mb-3"
-                  />
-                  <div className="flex items-center gap-3">
-                    <span className="text-xs font-medium text-slate-700">{referenceFile?.name}</span>
-                    <button
-                      onClick={() => {
-                        setReferenceFile(null);
-                        setReferencePreview(null);
-                      }}
-                      className="text-xs text-rose-600 hover:text-rose-800 font-semibold"
-                    >
-                      Remove
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <label className="cursor-pointer flex flex-col items-center">
-                  <div className="w-12 h-12 rounded-full bg-blue-50 text-blue-600 flex items-center justify-center mb-2">
-                    <ImageIcon className="w-6 h-6" />
-                  </div>
-                  <span className="text-sm font-semibold text-slate-800">
-                    Click to browse or drop reference photo
-                  </span>
-                  <span className="text-xs text-slate-400 mt-1">PNG, JPG, WEBP up to 10 MB</span>
-                  <input
-                    type="file"
-                    accept="image/*"
-                    onChange={handleReferenceChange}
-                    className="hidden"
-                  />
-                </label>
-              )}
-            </div>
-          </div>
-
-          <div className="flex justify-between pt-4 border-t border-slate-100">
-            <button
-              onClick={() => setCurrentStep(1)}
-              className="inline-flex items-center gap-2 px-4 py-2 text-slate-600 hover:text-slate-900 rounded-lg text-sm font-medium"
-            >
-              <ArrowLeft className="w-4 h-4" />
-              <span>Back</span>
-            </button>
-            <button
-              onClick={() => setCurrentStep(3)}
-              className="inline-flex items-center gap-2 px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-sm font-semibold shadow-sm transition-all"
-            >
-              <span>Next: Shipping Label</span>
-              <ArrowRight className="w-4 h-4" />
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* STEP 3: Shipping Label */}
-      {currentStep === 3 && (
-        <div className="bg-white rounded-xl border border-slate-200 p-6 shadow-sm space-y-6 animate-in fade-in">
-          <div>
-            <h3 className="text-lg font-bold text-slate-900">Step 3: Shipping Label (OCR & Barcode)</h3>
-            <p className="text-xs text-slate-500">
-              Upload a clear photo of the shipping label on the package for OCR text parsing and barcode verification.
+              Upload the shipping label or QR image for <span className="font-semibold text-slate-700">{expectedProductName}</span>.
             </p>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             <div>
               <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-2">
-                Shipping Label Photo:
+                Shipping Label / QR Image:
               </label>
               <div className="border-2 border-dashed border-slate-300 hover:border-blue-500 rounded-xl p-6 text-center transition-colors bg-slate-50/50">
                 {labelPreview ? (
@@ -585,14 +609,22 @@ export default function NewVerification() {
                       alt="Uploaded Label"
                       className="max-h-56 rounded-lg shadow-sm border border-slate-200 mb-3"
                     />
-                    <div className="flex items-center gap-3">
-                      <span className="text-xs font-medium text-slate-700">{labelFile?.name}</span>
+                    <div className="flex items-center gap-3 flex-wrap justify-center">
+                      <span className="text-xs font-medium text-slate-700">
+                        {labelFile?.name} ({labelFile ? `${(labelFile.size / 1024).toFixed(1)} KB` : ''})
+                      </span>
+                      <label className="text-xs text-blue-600 hover:text-blue-800 font-semibold cursor-pointer">
+                        Replace
+                        <input
+                          type="file"
+                          accept="image/*"
+                          onChange={handleLabelChange}
+                          className="hidden"
+                        />
+                      </label>
                       <button
-                        onClick={() => {
-                          setLabelFile(null);
-                          setLabelPreview(null);
-                          setLabelScanResult(null);
-                        }}
+                        type="button"
+                        onClick={handleRemoveLabel}
                         className="text-xs text-rose-600 hover:text-rose-800 font-semibold"
                       >
                         Remove
@@ -605,9 +637,9 @@ export default function NewVerification() {
                       <ScanBarcode className="w-6 h-6" />
                     </div>
                     <span className="text-sm font-semibold text-slate-800">
-                      Upload shipping label photo
+                      Upload shipping label / QR photo
                     </span>
-                    <span className="text-xs text-slate-400 mt-1">High resolution recommended</span>
+                    <span className="text-xs text-slate-400 mt-1">PNG, JPG, WEBP supported</span>
                     <input
                       type="file"
                       accept="image/*"
@@ -620,6 +652,7 @@ export default function NewVerification() {
 
               {labelFile && (
                 <button
+                  type="button"
                   onClick={handleScanLabel}
                   disabled={labelScanning}
                   className="w-full mt-3 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:bg-indigo-400 text-white rounded-lg text-xs font-semibold flex items-center justify-center gap-2 shadow-sm transition-all"
@@ -627,66 +660,69 @@ export default function NewVerification() {
                   {labelScanning ? (
                     <>
                       <Loader2 className="w-4 h-4 animate-spin" />
-                      <span>Extracting OCR & Barcode...</span>
+                      <span>Processing QR & Shipping Label...</span>
                     </>
                   ) : (
                     <>
                       <ScanBarcode className="w-4 h-4" />
-                      <span>Test Scan Label Now</span>
+                      <span>Verify Shipping Label / QR</span>
                     </>
                   )}
                 </button>
               )}
             </div>
 
-            {/* Label Scan Findings */}
+            {/* Label Scan Findings & Comparison */}
             <div className="bg-slate-50 rounded-xl border border-slate-200 p-4 flex flex-col justify-between">
               <div>
                 <h4 className="text-xs font-bold text-slate-700 uppercase tracking-wider mb-2">
-                  Label Scan Findings
+                  QR & Label Verification Findings
                 </h4>
 
                 {labelScanResult ? (
                   <div className="space-y-3 text-xs">
-                    <div className="p-3 bg-white rounded-lg border border-slate-200">
-                      <p className="font-semibold text-slate-900 mb-1">
-                        Order Verification Status:{' '}
-                        <span className={`font-mono ${
-                          labelScanResult.codes?.length > 0 &&
-                          labelScanResult.order_verification?.verification_status === 'verified'
-                            ? 'text-emerald-700'
-                            : 'text-amber-700'
-                        }`}>
-                          {labelScanResult.order_verification?.verification_status || 'N/A'}
-                        </span>
-                      </p>
-                      <p className="text-slate-600">
-                        Barcode/QR decoding: {labelScanResult.codes?.length > 0
-                          ? 'Decoded'
-                          : 'Unreadable — no barcode/QR code decoded'}
-                      </p>
-                      <p className="text-slate-600">
-                        Codes found: {labelScanResult.codes?.length || 0}
-                      </p>
-                      {labelScanResult.codes?.[0] && (
-                        <p className="font-mono text-[11px] text-blue-600 mt-1">
-                          Decoded: {labelScanResult.codes[0].text} ({labelScanResult.codes[0].type})
+                    {labelScanResult.prepared_qr_report?.comparison_status === 'MISMATCH' ? (
+                      <div className="p-3 bg-rose-50 rounded-lg border border-rose-200 space-y-2">
+                        <p className="font-bold text-rose-900">
+                          Order Detail Discrepancy Detected
                         </p>
-                      )}
-                    </div>
+                        <p className="text-rose-800">
+                          {labelScanResult.prepared_qr_report.discrepancy_message}
+                        </p>
+                        <div className="space-y-1 pt-1">
+                          {mismatchedFields.map((m) => (
+                            <div key={m.field} className="p-2 bg-white rounded border border-rose-200 text-[11px]">
+                              <span className="font-semibold text-rose-900">{m.label}:</span>{' '}
+                              <span className="text-slate-700">Entered "{m.entered_value}"</span>{' '}
+                              <span className="text-rose-700 font-semibold">• Extracted "{m.extracted_value}"</span>
+                            </div>
+                          ))}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setCurrentStep(1)}
+                          className="mt-2 inline-flex items-center gap-1.5 px-3 py-1.5 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-[11px] font-semibold"
+                        >
+                          <ArrowLeft className="w-3.5 h-3.5" />
+                          <span>Edit Order Details</span>
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="p-3 bg-emerald-50 rounded-lg border border-emerald-200 text-emerald-900 text-xs font-medium">
+                        Shipping label verified and consistent with your entered order details.
+                      </div>
+                    )}
 
                     <div className="p-3 bg-white rounded-lg border border-slate-200">
-                      <p className="font-semibold text-slate-900 mb-1">
-                        Label Analysis Status:{' '}
-                        <span className="text-blue-700 font-mono">
-                          {labelScanResult.label_analysis?.status || 'N/A'}
-                        </span>
-                      </p>
+                      <p className="font-semibold text-slate-900 mb-1.5">Extracted Shipping-Label Details</p>
                       <div className="space-y-0.5 text-slate-600 text-[11px]">
                         {LABEL_SUMMARY_FIELDS.map(([label, field]) => {
                           const value = labelScanResult.label_analysis?.summary?.[field];
                           return (
-                            <p key={field}>{label}: {value == null || value === '' ? 'N/A' : value}</p>
+                            <p key={field}>
+                              <span className="font-medium text-slate-700">{label}:</span>{' '}
+                              {value == null || value === '' ? 'Not provided' : value}
+                            </p>
                           );
                         })}
                       </div>
@@ -696,7 +732,7 @@ export default function NewVerification() {
                   <div className="h-44 flex flex-col items-center justify-center text-center text-slate-400">
                     <FileText className="w-8 h-8 mb-2 stroke-1" />
                     <p className="text-xs">
-                      Upload label image and click "Test Scan Label" to preview extracted OCR fields.
+                      Upload a shipping label / QR image and verify it to compare against your order details.
                     </p>
                   </div>
                 )}
@@ -704,22 +740,25 @@ export default function NewVerification() {
 
               <div className="text-[11px] text-slate-400 flex items-center gap-1 mt-4">
                 <Info className="w-3.5 h-3.5 shrink-0" />
-                <span>Shipping labels captured in the unboxing video will also be analyzed automatically.</span>
+                <span>Order details must match the shipping label before proceeding to video verification.</span>
               </div>
             </div>
           </div>
 
           <div className="flex justify-between pt-4 border-t border-slate-100">
             <button
-              onClick={() => setCurrentStep(2)}
+              type="button"
+              onClick={() => setCurrentStep(1)}
               className="inline-flex items-center gap-2 px-4 py-2 text-slate-600 hover:text-slate-900 rounded-lg text-sm font-medium"
             >
               <ArrowLeft className="w-4 h-4" />
               <span>Back</span>
             </button>
             <button
-              onClick={() => setCurrentStep(4)}
-              className="inline-flex items-center gap-2 px-5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-xl text-sm font-semibold shadow-sm transition-all"
+              type="button"
+              onClick={handleProceedToVideo}
+              disabled={!labelFile || labelScanning || (labelScanResult && !qrComparisonPassed)}
+              className="inline-flex items-center gap-2 px-5 py-2.5 bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 text-white rounded-xl text-sm font-semibold shadow-sm transition-all"
             >
               <span>Next: Unboxing Video</span>
               <ArrowRight className="w-4 h-4" />
@@ -728,20 +767,20 @@ export default function NewVerification() {
         </div>
       )}
 
-      {/* STEP 4: Unboxing Video & AI Verification */}
-      {currentStep === 4 && (
+      {/* STAGE 3: Unboxing Video Upload */}
+      {currentStep === 3 && (
         <div className="bg-white rounded-xl border border-slate-200 p-6 shadow-sm space-y-6 animate-in fade-in">
           <div>
-            <h3 className="text-lg font-bold text-slate-900">Step 4: Unboxing Video & Intelligent Evidence Analysis</h3>
+            <h3 className="text-lg font-bold text-slate-900">Step 3: Unboxing Video Upload</h3>
             <p className="text-xs text-slate-500">
-              Upload the complete customer unboxing recording. The AI pipeline will extract key evidence frames across scene cuts and motion deltas.
+              Upload the unboxing recording for <span className="font-semibold text-slate-700">{expectedProductName}</span>.
             </p>
           </div>
 
           {/* Video Dropzone */}
           <div>
             <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-2">
-              Unboxing Recording File (MP4, MOV, WEBM):
+              Unboxing Recording File (MP4, MOV, MKV, AVI, WEBM):
             </label>
             <div className="border-2 border-dashed border-slate-300 hover:border-blue-500 rounded-xl p-6 text-center transition-colors bg-slate-50/50">
               {videoPreviewUrl ? (
@@ -761,14 +800,12 @@ export default function NewVerification() {
                       {videoDuration > 0 && ` - ${Math.round(videoDuration)}s`}
                     </span>
                     <button
-                      onClick={() => {
-                        setVideoFile(null);
-                        setVideoPreviewUrl(null);
-                        setVideoDuration(0);
-                      }}
-                      className="text-xs text-rose-600 hover:text-rose-800 font-semibold"
+                      type="button"
+                      disabled={analyzing}
+                      onClick={handleRemoveVideo}
+                      className="text-xs text-rose-600 hover:text-rose-800 font-semibold disabled:opacity-50"
                     >
-                      Change Video
+                      Replace Video
                     </button>
                   </div>
                 </div>
@@ -795,23 +832,25 @@ export default function NewVerification() {
           {/* Verification Summary Card */}
           <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl">
             <h4 className="text-xs font-bold text-slate-700 uppercase tracking-wider mb-2">
-              Ready to verify with the following configuration:
+              Order Configuration
             </h4>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
               <div className="p-2 bg-white rounded border border-slate-200">
                 <span className="text-slate-400 block text-[10px]">Order ID</span>
-                <span className="font-semibold text-slate-800 truncate block">{orderId || 'Custom'}</span>
+                <span className="font-semibold text-slate-800 truncate block">
+                  {labelScanResult?.prepared_qr_report?.order_id || 'Extracted'}
+                </span>
               </div>
               <div className="p-2 bg-white rounded border border-slate-200">
                 <span className="text-slate-400 block text-[10px]">Platform</span>
-                <span className="font-semibold text-slate-800 capitalize block">{platform}</span>
+                <span className="font-semibold text-slate-800 block">{platform}</span>
               </div>
               <div className="p-2 bg-white rounded border border-slate-200">
                 <span className="text-slate-400 block text-[10px]">Product</span>
-                <span className="font-semibold text-slate-800 truncate block">{productName || 'Unspecified'}</span>
+                <span className="font-semibold text-slate-800 truncate block">{expectedProductName}</span>
               </div>
               <div className="p-2 bg-white rounded border border-slate-200">
-                <span className="text-slate-400 block text-[10px]">Expected Units</span>
+                <span className="text-slate-400 block text-[10px]">Quantity</span>
                 <span className="font-semibold text-slate-800 block">{quantity} unit(s)</span>
               </div>
             </div>
@@ -836,7 +875,7 @@ export default function NewVerification() {
               </div>
 
               <p className="text-[11px] text-blue-700">
-                * Note: Model inference runs locally on CPU using OpenCLIP ViT-B-32 and YOLOv8. Processing typically takes 5–25 seconds depending on duration.
+                Processing video frames and verification checks...
               </p>
             </div>
           )}
@@ -844,28 +883,30 @@ export default function NewVerification() {
           {/* Bottom Actions */}
           <div className="flex justify-between items-center pt-4 border-t border-slate-100">
             <button
-              onClick={() => setCurrentStep(3)}
+              type="button"
+              onClick={() => setCurrentStep(2)}
               disabled={analyzing}
-              className="inline-flex items-center gap-2 px-4 py-2 text-slate-600 hover:text-slate-900 rounded-lg text-sm font-medium"
+              className="inline-flex items-center gap-2 px-4 py-2 text-slate-600 hover:text-slate-900 rounded-lg text-sm font-medium disabled:opacity-50"
             >
               <ArrowLeft className="w-4 h-4" />
               <span>Back</span>
             </button>
 
             <button
+              type="button"
               onClick={handleStartAnalysis}
               disabled={!videoFile || analyzing}
-              className="inline-flex items-center gap-2.5 px-6 py-3 bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 text-white rounded-xl text-sm font-bold shadow-md transition-all transform active:scale-95 cursor-pointer disabled:cursor-not-allowed"
+              className="inline-flex items-center gap-2.5 px-6 py-3 bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 text-white rounded-xl text-sm font-bold shadow-md transition-all cursor-pointer disabled:cursor-not-allowed"
             >
               {analyzing ? (
                 <>
                   <Loader2 className="w-4 h-4 animate-spin" />
-                  <span>Analyzing Video Evidence...</span>
+                  <span>Processing Video...</span>
                 </>
               ) : (
                 <>
                   <Sparkles className="w-4 h-4" />
-                  <span>Start Intelligent AI Verification</span>
+                  <span>Start Verification Analysis</span>
                 </>
               )}
             </button>

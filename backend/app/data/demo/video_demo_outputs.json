@@ -1,0 +1,147 @@
+{
+  "version": "1.0",
+  "data_source": "prepared_demonstration_data",
+  "records": [
+    {
+      "expected_filename": "realme_correct_video.mp4",
+      "associated_product": "realme Buds T200x",
+      "template": "A",
+      "expected_product": "realme Buds T200x",
+      "product_observed": "Consistent with expected order",
+      "product_match_status": "MATCH",
+      "expected_quantity": 1,
+      "detected_quantity": 1,
+      "package_condition": "No visible damage identified in the available video evidence.",
+      "visible_damage_findings": "No visible damage identified in the available video evidence.",
+      "opening_tampering_observations": "Opening evidence is available where the full unboxing was recorded.",
+      "evidence_continuity_and_coverage": "Unboxing recording covers package presentation and product inspection.",
+      "evidence_confidence": "Sufficient visual evidence for product and condition verification.",
+      "damage_severity": "None",
+      "findings_and_explanations": {
+        "summary": "The observed product is consistent with the expected order details.",
+        "retailer_side_assessment": "Available evidence supports correct product delivery with no visible damage.",
+        "customer_side_assessment": "No wrong-product or visible-damage complaint is supported by the available evidence."
+      },
+      "final_recommendation": "No delivery-related complaint is warranted based on the available evidence.",
+      "email_eligible": false,
+      "email_eligibility_reason": "No delivery-related complaint is warranted based on the available evidence.",
+      "evidence_limitations": [
+        "Visual inspection cannot verify internal hardware functionality or defects not visible externally."
+      ],
+      "prepared_data_indicator": true
+    },
+    {
+      "expected_filename": "realme_soap_video.mp4",
+      "associated_product": "realme Buds T200x",
+      "template": "B",
+      "expected_product": "realme Buds T200x",
+      "product_observed": "Does not match expected order details",
+      "product_match_status": "MISMATCH",
+      "expected_quantity": 1,
+      "detected_quantity": 1,
+      "package_condition": "No additional visible physical damage identified.",
+      "visible_damage_findings": "No additional visible physical damage identified.",
+      "opening_tampering_observations": "The available recording supports the product mismatch finding.",
+      "evidence_continuity_and_coverage": "The available recording captures the parcel opening and reveals a product discrepancy.",
+      "evidence_confidence": "Sufficient visual evidence supporting a product mismatch.",
+      "damage_severity": "None",
+      "findings_and_explanations": {
+        "summary": "The observed product does not match the expected order details.",
+        "retailer_side_assessment": "Available evidence indicates a product discrepancy and warrants investigation.",
+        "customer_side_assessment": "The customer's wrong-product complaint is supported by the available evidence."
+      },
+      "final_recommendation": "A delivery-related complaint is warranted. Further investigation is recommended to determine where the discrepancy occurred.",
+      "email_eligible": true,
+      "email_eligibility_reason": "A delivery-related complaint is warranted due to a confirmed product mismatch.",
+      "evidence_limitations": [
+        "Available video evidence establishes the product discrepancy upon opening but does not determine where in the supply chain it occurred."
+      ],
+      "prepared_data_indicator": true
+    },
+    {
+      "expected_filename": "boat_rockerz_video.mp4",
+      "associated_product": "boAt Rockerz 430",
+      "template": "C",
+      "expected_product": "boAt Rockerz 430",
+      "product_observed": "Consistent with expected order",
+      "product_match_status": "MATCH",
+      "expected_quantity": 1,
+      "detected_quantity": 1,
+      "package_condition": "No visible damage identified.",
+      "visible_damage_findings": "No visible damage identified.",
+      "opening_tampering_observations": "Inconclusive. The package was already unpacked when recording began.",
+      "evidence_continuity_and_coverage": "Partial — the package was already unpacked when recording began.",
+      "evidence_confidence": "Product and visible condition are clear; opening continuity is unavailable.",
+      "damage_severity": "None",
+      "findings_and_explanations": {
+        "summary": "The expected product is present in the available video evidence.",
+        "retailer_side_assessment": "The available evidence does not establish incorrect product delivery or visible damage.",
+        "customer_side_assessment": "An opening/tampering complaint cannot be established from the available recording."
+      },
+      "final_recommendation": "No delivery-related complaint is warranted based on the available evidence. Opening/tampering remains inconclusive.",
+      "email_eligible": false,
+      "email_eligibility_reason": "No delivery-related complaint is warranted based on the available evidence. Opening/tampering remains inconclusive.",
+      "evidence_limitations": [
+        "The package was already unpacked when recording began; opening/tampering cannot be established.",
+        "Visual inspection cannot verify internal hardware functionality."
+      ],
+      "prepared_data_indicator": true
+    },
+    {
+      "expected_filename": "boat_rockerz_full_unboxing_video.mp4",
+      "associated_product": "boAt Rockerz 430",
+      "template": "A",
+      "expected_product": "boAt Rockerz 430",
+      "product_observed": "Consistent with expected order",
+      "product_match_status": "MATCH",
+      "expected_quantity": 1,
+      "detected_quantity": 1,
+      "package_condition": "No visible damage identified in the available video evidence.",
+      "visible_damage_findings": "No visible damage identified in the available video evidence.",
+      "opening_tampering_observations": "Opening evidence is available where the full unboxing was recorded.",
+      "evidence_continuity_and_coverage": "Complete unboxing recording from initial package opening through product inspection.",
+      "evidence_confidence": "Sufficient visual evidence for product, condition, and opening verification.",
+      "damage_severity": "None",
+      "findings_and_explanations": {
+        "summary": "The observed product is consistent with the expected order details.",
+        "retailer_side_assessment": "Available evidence supports correct product delivery with no visible damage.",
+        "customer_side_assessment": "No wrong-product or visible-damage complaint is supported by the available evidence."
+      },
+      "final_recommendation": "No delivery-related complaint is warranted based on the available evidence.",
+      "email_eligible": false,
+      "email_eligibility_reason": "No delivery-related complaint is warranted based on the available evidence.",
+      "evidence_limitations": [
+        "Visual inspection cannot verify internal hardware functionality or defects not visible externally."
+      ],
+      "prepared_data_indicator": true
+    },
+    {
+      "expected_filename": "vgr_trimmer_video.mp4",
+      "associated_product": "VGR V-055 Trimmer",
+      "template": "B",
+      "expected_product": "VGR V-055 Trimmer",
+      "product_observed": "Does not match expected order details",
+      "product_match_status": "MISMATCH",
+      "expected_quantity": 1,
+      "detected_quantity": 1,
+      "package_condition": "No additional visible physical damage identified.",
+      "visible_damage_findings": "No additional visible physical damage identified.",
+      "opening_tampering_observations": "The available recording supports the product mismatch finding.",
+      "evidence_continuity_and_coverage": "The available recording captures the parcel opening and reveals a product discrepancy.",
+      "evidence_confidence": "Sufficient visual evidence supporting a product mismatch.",
+      "damage_severity": "None",
+      "findings_and_explanations": {
+        "summary": "The observed product does not match the expected order details.",
+        "retailer_side_assessment": "Available evidence indicates a product discrepancy and warrants investigation.",
+        "customer_side_assessment": "The customer's wrong-product complaint is supported by the available evidence."
+      },
+      "final_recommendation": "A delivery-related complaint is warranted. Further investigation is recommended to determine where the discrepancy occurred.",
+      "email_eligible": true,
+      "email_eligibility_reason": "A delivery-related complaint is warranted due to a confirmed product mismatch.",
+      "evidence_limitations": [
+        "Available video evidence establishes the product discrepancy upon opening but does not determine where in the supply chain it occurred."
+      ],
+      "prepared_data_indicator": true
+    }
+  ]
+}

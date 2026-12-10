@@ -31,6 +31,7 @@ from app.schemas.complaint import (
     ComplaintDraftCreate,
     ComplaintDraftUpdate,
     ComplaintEligibilityResult,
+    ComplaintFromFindingsCreate,
     ComplaintPreviewResponse,
     ComplaintSendResponse,
     ResolutionType,
@@ -868,3 +869,232 @@ async def send_complaint(
         message=result.message,
         delivery_attempt=attempt_record,
     )
+
+
+def generate_complaint_from_findings(
+    db: Session,
+    payload: ComplaintFromFindingsCreate,
+) -> ComplaintDraft:
+    """Rule-based complaint email generator from actual verification findings.
+
+    Supports wrong product, missing item/quantity mismatch, physical damage,
+    and suspected prior opening (using cautious, non-accusatory wording when
+    evidence confidence is low or tampering is not conclusively established).
+    Never invents missing order details and never sends automatically.
+    """
+    issue_types: List[str] = []
+    confirmed_findings: List[str] = []
+    cautious_findings: List[str] = []
+
+    exp_prod = (payload.expected_product or "").strip()
+    det_prod = (payload.detected_product or "").strip()
+    if exp_prod and det_prod and exp_prod.lower() != det_prod.lower():
+        issue_types.append("wrong_product")
+        confirmed_findings.append(
+            f"Product mismatch observed: the product inside the box ('{det_prod}') does not match "
+            f"the product ordered or indicated on the packaging ('{exp_prod}')."
+        )
+
+    if (
+        payload.expected_quantity is not None
+        and payload.detected_quantity is not None
+        and payload.detected_quantity < payload.expected_quantity
+    ):
+        issue_types.append("missing_item")
+        confirmed_findings.append(
+            f"Quantity discrepancy observed: expected {payload.expected_quantity} unit(s), detected {payload.detected_quantity} unit(s)."
+        )
+    elif (
+        payload.expected_quantity is not None
+        and payload.detected_quantity is not None
+        and payload.detected_quantity != payload.expected_quantity
+    ):
+        issue_types.append("quantity_mismatch")
+        confirmed_findings.append(
+            f"Quantity mismatch observed: expected {payload.expected_quantity} unit(s), detected {payload.detected_quantity} unit(s)."
+        )
+
+    dmg_score = payload.damage_severity_score
+    ev_conf = payload.evidence_confidence
+    cond_lower = (payload.package_condition or "").strip().lower()
+
+    if payload.suspected_prior_opening or (
+        cond_lower in ("manual_review_required", "uncertain", "insufficient_evidence")
+        and dmg_score is not None
+        and dmg_score < 0.50
+    ):
+        issue_types.append("suspected_prior_opening")
+        cautious_findings.append(
+            "The package condition raises a concern about possible prior opening, "
+            "but the available recording does not conclusively establish tampering."
+        )
+    elif cond_lower in ("damaged", "likely_damaged") or (dmg_score is not None and dmg_score >= 0.70):
+        if ev_conf is not None and ev_conf < 0.60:
+            issue_types.append("suspected_damage")
+            cautious_findings.append(
+                f"Possible physical damage noted (severity {dmg_score:.2f}), though evidence confidence is limited ({ev_conf * 100:.0f}%)."
+            )
+        else:
+            issue_types.append("damaged_item")
+            confirmed_findings.append(
+                "Visible physical damage or compromised packaging observed in the verification evidence."
+            )
+
+    for disc in payload.discrepancies:
+        if disc and disc not in confirmed_findings and disc not in cautious_findings:
+            confirmed_findings.append(disc)
+
+    if not issue_types:
+        issue_types.append("delivery_review")
+        cautious_findings.append("Delivery verification flagged an item requiring customer support review.")
+
+    platform_name = (payload.platform or "").strip()
+    platform_key = platform_name.lower()
+    platform_display = platform_name.title() if platform_name else "Customer Support"
+
+    recipient = (
+        payload.recipient_email
+        or settings.complaint_default_recipient
+        or settings.platform_support_emails.get(platform_key, "")
+    )
+
+    order_ref = (payload.order_id or "").strip()
+    subject_parts = ["Delivery Verification Complaint"]
+    if order_ref:
+        subject_parts.append(f"Order {order_ref}")
+    if exp_prod:
+        subject_parts.append(exp_prod)
+    subject = " - ".join(subject_parts)[:255]
+
+    resolution_map = {
+        ResolutionType.REPLACEMENT: "a replacement for the affected item",
+        ResolutionType.REFUND: "a full refund for this order",
+        ResolutionType.MISSING_ITEM_REFUND: "a refund or dispatch for the missing item(s)",
+        ResolutionType.OTHER: "an investigation and appropriate resolution",
+    }
+    resolution_text = resolution_map.get(payload.requested_resolution, "an investigation and appropriate resolution")
+
+    lines = [
+        f"Dear {platform_display} Support Team,",
+        "",
+        "I am writing regarding a delivery verification issue for the following order.",
+        "",
+        "ORDER & SHIPMENT DETAILS:",
+    ]
+    if platform_name:
+        lines.append(f"- Platform: {platform_display}")
+    if payload.courier:
+        lines.append(f"- Courier: {payload.courier}")
+    if order_ref:
+        lines.append(f"- Order ID: {order_ref}")
+    if payload.tracking_number:
+        lines.append(f"- AWB / Tracking Number: {payload.tracking_number}")
+    if exp_prod:
+        lines.append(f"- Expected Product: {exp_prod}")
+    if det_prod:
+        lines.append(f"- Detected Product: {det_prod}")
+    if payload.expected_quantity is not None:
+        lines.append(f"- Expected Quantity: {payload.expected_quantity}")
+    if payload.detected_quantity is not None:
+        lines.append(f"- Detected Quantity: {payload.detected_quantity}")
+    if payload.qr_verification_result:
+        lines.append(f"- QR Verification: {payload.qr_verification_result}")
+    if payload.shipping_label_ocr:
+        lines.append(f"- Shipping-Label OCR: {payload.shipping_label_ocr}")
+    if payload.package_condition:
+        lines.append(f"- Package Condition: {payload.package_condition}")
+    if dmg_score is not None:
+        lines.append(f"- Damage Severity Score: {dmg_score:.2f} / 1.00")
+    if ev_conf is not None:
+        lines.append(f"- Evidence Confidence: {ev_conf * 100:.0f}%")
+
+    if confirmed_findings:
+        lines.extend(["", "CONFIRMED FINDINGS:"])
+        for item in confirmed_findings:
+            lines.append(f"- {item}")
+
+    if cautious_findings:
+        lines.extend(["", "OBSERVATIONS REQUIRING REVIEW (INCONCLUSIVE / SUSPECTED):"])
+        for item in cautious_findings:
+            lines.append(f"- {item}")
+
+    if payload.video_verification_summary:
+        lines.extend(["", f"VIDEO VERIFICATION SUMMARY: {payload.video_verification_summary}"])
+
+    if payload.custom_notes:
+        lines.extend(["", "ADDITIONAL CUSTOMER NOTES:", payload.custom_notes.strip()])
+
+    candidate_attachments: List[str] = []
+    if payload.uploaded_video_filename:
+        candidate_attachments.append(payload.uploaded_video_filename)
+    for fn in payload.evidence_filenames or []:
+        if fn and fn not in candidate_attachments:
+            candidate_attachments.append(fn)
+
+    attached_paths, _, attachment_warnings = validate_and_prepare_attachments(
+        candidate_attachments,
+        None,
+        max_mb=settings.complaint_max_attachment_mb,
+    )
+    attached_filenames = [p.name for p in attached_paths]
+    combined_warnings = list(payload.warnings or []) + [
+        w for w in attachment_warnings if w not in (payload.warnings or [])
+    ]
+
+    if attached_filenames:
+        display_video_name = payload.original_video_filename or attached_filenames[0]
+        lines.extend([
+            "",
+            f"ATTACHED EVIDENCE: Unboxing video ({display_video_name}) is attached to this email.",
+        ])
+
+    lines.extend([
+        "",
+        f"REQUESTED RESOLUTION: I kindly request {resolution_text}.",
+        "",
+        "Please review these findings and let me know the next steps.",
+        "",
+        "Sincerely,",
+        "Customer",
+    ])
+
+    body_text = "\n".join(lines)
+    body_html = f"<div style='font-family: sans-serif; line-height: 1.5;'>{_sanitize_html(body_text)}</div>"
+
+    conf_summary: Dict[str, Any] = {}
+    if ev_conf is not None:
+        conf_summary["evidence_confidence"] = ev_conf
+    if dmg_score is not None:
+        conf_summary["damage_severity_score"] = dmg_score
+    if order_ref:
+        conf_summary["order_reference"] = order_ref
+    if platform_name:
+        conf_summary["platform"] = platform_display
+
+    draft = ComplaintDraft(
+        id=uuid4().hex,
+        verification_session_id=payload.verification_session_id,
+        subject=subject,
+        body_text=body_text,
+        body_html=body_html,
+        recipient_email=recipient,
+        requested_resolution=payload.requested_resolution.value,
+        issue_types=issue_types,
+        confidence_summary=conf_summary,
+        attached_evidence_filenames=attached_filenames,
+        disclaimers=[
+            "Generated from actual recorded verification findings. Review and edit before sending.",
+        ],
+        manual_inquiry=bool(cautious_findings and not confirmed_findings),
+        warnings=combined_warnings,
+        intended_platform=platform_display if platform_name else None,
+        destination_confirmed=bool(recipient and not is_placeholder_or_invalid_email(recipient)),
+        delivery_status="draft",
+        delivery_attempts=[],
+        created_at=datetime.now(timezone.utc),
+        updated_at=datetime.now(timezone.utc),
+    )
+    db.add(draft)
+    db.commit()
+    db.refresh(draft)
+    return draft

@@ -45,6 +45,9 @@ class ConditionAnalysisResult(BaseModel):
     damage_detected: bool | None = None
     damage_categories: list[str] = Field(default_factory=list)
     confidence: float = Field(default=0, ge=0, le=1)
+    damage_severity_score: float = Field(default=0, ge=0, le=1)
+    evidence_confidence: float = Field(default=0, ge=0, le=1)
+    suspected_prior_opening: bool = False
     zero_shot_scores: list[ZeroShotScores] = Field(default_factory=list)
     visual_cues: list[VisualCue] = Field(default_factory=list)
     mismatch_reasons: list[str] = Field(default_factory=list)
